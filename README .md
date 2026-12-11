@@ -9,7 +9,7 @@ All data is synthetic and fictional, produced by the supplied `generate_data.py`
 | Part | What it builds | Main outputs |
 |---|---|---|
 | A | Audits and cleans three raw exports, stores them in SQLite, validates them, answers seven SQL questions and cross-checks in pandas | `data/clean/*.csv`, `data/instamart.db`, `sql/queries.sql` |
-| B | RFM table, K-means segments (K = 4), PCA, a lapse classifier with a class-balance experiment, and a Premium retention list | `outputs/customer_segments.csv`, `outputs/lapse_model.joblib`, `outputs/retention_list.csv` |
+| B | RFM table, K-means segments (K = 4), PCA, leakage-aware lapse prediction, class-imbalance experiment, feature interpretation and a historical Premium retention list | `outputs/customer_segments.csv`, `outputs/lapse_model.joblib`, `outputs/retention_list.csv`, `outputs/retention_list_evaluation.csv` |
 | C | Input guardrails, PII redaction, zero-shot and few-shot prompts, retries, output validation, a token budget and routing | `outputs/triage_results.csv`, `outputs/triage_budget_demo.csv` |
 | D | TF-IDF retrieval over five policies, a grounded answer function, five tools, a ReAct refund agent with safety limits and crash recovery | `outputs/agent_runs.jsonl`, `outputs/refund_ledger.jsonl`, `state/` |
 
@@ -151,7 +151,11 @@ Statistics of completed `order_amount`: mean 269.91, median 135.00, skewness 4.6
 
 ## Part B - Customer Segments and Lapse Prediction
 
-Uses completed orders for customer behaviour. Reads `data/clean/orders.csv` and `data/clean/customers.csv`; writes the three files in `outputs/`.
+Part B uses completed customer orders from Part A to build RFM metrics, identify customer segments, and predict the likelihood of customer lapse.
+
+The workflow includes K-means clustering, PCA, Logistic Regression and Random Forest model training, hyperparameter tuning, class-imbalance experimentation, feature-importance analysis, and a historical Premium customer retention list.
+
+The lapse prediction uses a cutoff date of 2025-09-01. Features are calculated only from information available before this cutoff. The September 2025 period is used only to define the lapse outcome.
 
 ### RFM table (snapshot 2025-10-01 00:00:00)
 
@@ -215,7 +219,13 @@ Test-set results for the lapsed class (confusion matrix is [[TN, FP], [FN, TP]])
 | Logistic regression | [[111, 32], [31, 58]] | 0.644 | 0.652 | 0.648 |
 | Random forest | [[110, 33], [29, 60]] | 0.645 | 0.674 | **0.659** |
 
-**Selected model: random forest** (test F1 0.659, above the required 0.55). Missing a lapsing customer loses that customer's future revenue with no chance to win them back, while wrongly targeting a loyal customer costs only a small discount or message, so recall on the lapsed class matters more than precision. The forest found 60 of the 89 lapsing customers (recall 0.674 against 0.652) with almost the same number of false alarms (33 against 32), and it also had the higher cross-validated F1 (0.687 against 0.651). The two models are close (two customers on the test set), so the cost argument supports the choice more than the F1 difference does. The test set was used only after tuning was finished.
+**Selected model: Random Forest**
+
+Random Forest achieved a cross-validation F1 score of 0.687, compared with 0.651 for Logistic Regression. On the test set, Random Forest achieved an F1 score of 0.659, while Logistic Regression achieved 0.648.
+
+The difference between the test results is small. Random Forest was selected because it had the higher cross-validation F1 and slightly higher recall for the lapsed class (0.674 compared with 0.652). It identified 60 of the 89 customers who actually lapsed, with 33 false positives.
+
+The model was selected using cross-validation performance, not by choosing whichever model happened to score higher on the test set. The test set was kept separate for final evaluation.
 
 ### Class-balance experiment
 
@@ -250,6 +260,20 @@ The selected model is saved with `joblib.dump` to `outputs/lapse_model.joblib`; 
 ### Leakage statement
 
 No encoder, scaler or resampler saw test rows: the split came first, the scaler and encoder were fitted on training rows only inside the pipeline, and over-sampling duplicated training rows only. No data dated 2025-09-01 or later entered the features (asserted in code); the September window was used only to build the label. The segment labels from the clustering were not used as features.
+
+**Part B visualizations**
+
+Five Matplotlib visualizations are generated to make the customer segmentation and lapse-model results easier to interpret.
+
+|Chart                    | File name                     | What it communicates|
+|----|----|-----|
+|Customer count by segment| customer_count_by_segment.png | Distribution of customers across the four K-means segments|
+|Average monetary value by segment| average_monetary_by_segment.png| Comparison of average customer spending across segments|
+|Confusion matrix| random_forest_confusion_matrix.png|True negatives, false positives, false negatives and true positives for the selected model|
+|Model performance comparison| model_performance_comparison.png| Test precision, recall and F1-score for Logistic Regression and Random Forest|
+|Random Forest feature importance| random_forest_feature_importance.png| Features that contributed most to the Random Forest predictions|
+
+The charts are saved in: outputs/charts/
 
 ## Part C - Support Ticket Triage with Guardrails
 
@@ -405,9 +429,10 @@ No real network call and no API key is used anywhere in this Part.
 
 **Limitations**
 
-- **The retention list is illustrative and not a leakage-free evaluation.** The Premium flag is a post-hoc whole-window label: it comes from the whole-window RFM, which includes the September window that defines the lapse label, so Premium customers are more likely to be active in September (only 1 of the 10 listed customers truly lapsed). The model's own features still use only orders before the cutoff.
+- **Retention-list evaluation is retrospective.** Premium membership is identified using historical RFM data before 2025-09-01, which avoids using the September lapse-label period to determine Premium membership. However, the top-10 result is based on one held-out test set and does not establish future campaign effectiveness. The predicted probabilities have not been independently calibrated.
 - **The data and the language model are simulated.** The data is synthetic with planted defects, and `mock_llm.py` is scripted: the Part C accuracies and the Part D agent path show that the pipeline, guardrails and loop work, not that a real model would reason correctly.
-- **Small test set.** The lapse test set has 232 customers (89 lapsed), so the difference between the two models (two customers) is within noise; logistic regression's best `C` sits at the edge of its grid. Over-sampling raises recall but inflates predicted probabilities.
+- **Small test set.** The lapse test set contains 232 customers (89 lapsed), so the difference between the two models is small and should not be treated as conclusive.
+- **Over-sampling affects the precision-recall trade-off.** It improved recall in the Logistic Regression experiment but increased false positives. Its predicted probabilities require calibration before being used as real-world risk estimates.
 - **Median imputation** of ages and delivery times reduces variance and is simple to audit, but a model-based imputation might be more accurate.
 - **Retrieval is word-based.** TF-IDF misses paraphrases and word forms, and word-count chunking can cut a sentence in two (visible in the zero-overlap run); answers can begin mid-sentence.
 - **Regular-expression redaction** only finds the formats it was written for; names, addresses, and phone numbers with a prefix or spaces would pass through.
@@ -416,8 +441,10 @@ No real network call and no API key is used anywhere in this Part.
 
 **Next steps**
 
-- Validate over several cutoffs (time-based cross-validation), calibrate predicted probabilities, and choose a contact threshold from a cost model.
-- Define Premium from pre-cutoff data only, so the retention list becomes a fair test.
+- Validate lapse prediction across multiple time-based cutoffs.
+- Calibrate predicted probabilities and select a retention-contact threshold using a business cost model.
+- Evaluate the historical Premium retention strategy on a later, unseen time period.
+- Compare additional classification models and monitor precision-recall trade-offs.
 - Replace TF-IDF with stemming or embedding-based retrieval and chunk on sentence boundaries.
 - Make every tool idempotent (for example, refuse a second refund for the same order) and add automated unit tests for the cleaning, routing and agent rules.
 - Try a real hosted model behind the same interface, keeping any key in a `.env` file that is listed in `.gitignore`.
