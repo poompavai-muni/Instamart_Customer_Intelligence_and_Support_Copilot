@@ -66,7 +66,10 @@ from sklearn.dummy import DummyClassifier
 
 CLEAN = os.path.join(ROOT, "data", "clean")
 OUT = os.path.join(ROOT, "outputs")
+CHARTS = os.path.join(OUT, "charts")
 os.makedirs(OUT, exist_ok=True)
+os.makedirs(CHARTS, exist_ok=True)
+
 customers = pd.read_csv(os.path.join(CLEAN,"customers.csv"), parse_dates=["signup_date"])
 orders = pd.read_csv(os.path.join(CLEAN,"orders.csv"), parse_dates=["order_ts"])
 orders["status"] = orders["status"].astype(str)
@@ -166,6 +169,28 @@ segments_path = os.path.join(OUT, "customer_segments.csv")
 rfm[["customer_id","recency","frequency","monetary","segment_id","segment_name","is_premium"]].to_csv(segments_path,index=False)
 print("\nSaved", segments_path)
 
+# Customer count by segment: how many customers belong to each segment.
+customer_segments = pd.read_csv(segments_path)
+import matplotlib.pyplot as plt
+
+segment_counts = customer_segments["segment_name"].value_counts()
+
+plt.figure(figsize=(9, 5))
+plt.bar(segment_counts.index, segment_counts.values)
+
+plt.title("Customer Distribution by Segment")
+plt.xlabel("Customer Segment")
+plt.ylabel("Number of Customers")
+plt.xticks(rotation=20)
+plt.grid(axis="y", linestyle="--", alpha=0.4)
+
+for i, value in enumerate(segment_counts.values):
+    plt.text(i, value + 2, str(value), ha="center")
+
+plt.tight_layout()
+plt.savefig(os.path.join(CHARTS, "customer_count_by_segment.png"), dpi=300)
+plt.show()
+
 """## 4. Define a leakage-safe lapse cohort
 The cutoff is 2025-09-01. Features use only orders strictly before the cutoff. The label checks whether the customer has a completed order during September. Segment labels are deliberately excluded from model features.
 """
@@ -189,6 +214,8 @@ september_ids = set(completed_orders.loc[
 # Create cohort DataFrame and define the 'lapsed' target variable
 cohort = pd.DataFrame({"customer_id": cohort_ids})
 cohort["lapsed"] = (~cohort.customer_id.isin(september_ids)).astype(int)
+# 1: customer had completed orders before September 1 but no completed order during September.
+# 0: customer had at least one completed order during September.
 
 # Aggregate order features: recency, frequency, monetary, average discount, and delivery time
 feat = before_completed.groupby("customer_id").agg(
@@ -243,6 +270,27 @@ print("train rows:", len(X_train), "| test rows:", len(X_test))
 baseline = np.zeros(len(y_test), dtype=int)
 print("baseline accuracy:", round(accuracy_score(y_test, baseline) * 100, 1), "%")
 print("baseline lapsed-class F1:", f1_score(y_test, baseline, zero_division=0))
+
+# Calculate average monetary value for each segment (identify which customer segment generates the highest average revenue)
+segment_revenue = (customer_segments.groupby("segment_name")["monetary"].mean().sort_values(ascending=False))
+
+plt.figure(figsize=(9, 5))
+
+plt.bar(segment_revenue.index, segment_revenue.values)
+
+plt.title("Average Customer Monetary Value by Segment")
+plt.xlabel("Customer Segment")
+plt.ylabel("Average Monetary Value (₹)")
+plt.xticks(rotation=20)
+plt.grid(axis="y", linestyle="--", alpha=0.4)
+
+for i, value in enumerate(segment_revenue.values):
+    plt.text(i, value + 50, f"₹{value:,.0f}", ha="center")
+
+plt.tight_layout()
+
+plt.savefig(os.path.join(CHARTS, "average_monetary_by_segment.png"), dpi=300)
+plt.show()
 
 """## 5. Split, preprocess without leakage"""
 
@@ -332,19 +380,69 @@ def evaluate(name, estimator):
 log_f1 = evaluate("Tuned Logistic Regression", log_grid.best_estimator_)
 rf_f1 = evaluate("Tuned Random Forest", rf_grid.best_estimator_)
 
-if rf_f1 >= log_f1:
-    selected_name, selected = "Random Forest", rf_grid.best_estimator_
+
+# Select the model using cross-validation F1, not test-set F1
+
+if rf_grid.best_score_ >= log_grid.best_score_:
+    selected_name = "Random Forest"
+    selected = rf_grid.best_estimator_
+    selected_cv_f1 = rf_grid.best_score_
 else:
-    selected_name, selected = "Logistic Regression", log_grid.best_estimator_
-selected_f1 = max(rf_f1, log_f1)
-print("\nSelected model:", selected_name, "| test F1:", round(selected_f1, 3))
+    selected_name = "Logistic Regression"
+    selected = log_grid.best_estimator_
+    selected_cv_f1 = log_grid.best_score_
+
+print("Selected model:", selected_name)
+print("Best cross-validation F1:", round(selected_cv_f1, 3))
+
+# Evaluate the selected model on the test set
+selected_pred = selected.predict(X_test)
+
+selected_precision = precision_score(y_test, selected_pred, zero_division=0)
+selected_recall = recall_score(y_test, selected_pred, zero_division=0)
+selected_f1 = f1_score(y_test, selected_pred, zero_division=0)
+
+print("\nFinal test-set evaluation")
+print("Precision:", round(selected_precision, 3))
+print("Recall:", round(selected_recall, 3))
+print("F1-score:", round(selected_f1, 3))
+
+print("\nConfusion matrix:")
+print(confusion_matrix(y_test, selected_pred, labels=[0, 1]))
+
 assert selected_f1 >= 0.55, "selected model must reach test F1 >= 0.55"
 print("Selected model meets the test F1 >= 0.55 requirement")
 
-"""I selected the random forest. Missing a lapsing customer means losing that customer’s future revenue with no chance to win them back, while wrongly targeting a loyal customer only costs a small discount or message, so recall on the lapsed class matters more than precision. The forest found 60 of the 89 lapsing customers in the test set (recall 0.674) against 58 for logistic regression (0.652), with almost the same number of loyal customers wrongly flagged (33 vs 32). It also had the higher cross-validated F1 (0.69 vs 0.65) and the higher test F1 (0.659 vs 0.648), so the cross-validation and test results agree. The gap between the two models is small, only two customers on the test set, so the cost argument supports the choice more than the F1 difference does.
+"""I selected the random forest. Missing a lapsing customer means losing that customer’s future revenue with no chance to win them back, while wrongly targeting a loyal customer only costs a small discount or message, so recall on the lapsed class matters more than precision. The forest found 60 of the 89 lapsing customers in the test set (recall 0.674) against 58 for logistic regression (0.652), with almost the same number of loyal customers wrongly flagged (33 vs 32). It also had the higher cross-validated F1 (0.69 vs 0.65) and the higher test F1 (0.659 vs 0.648), so the cross-validation and test results agree. The gap between the two models is small, only two customers on the test set, so the cost argument supports the choice more than the F1 difference does."""
 
-## 7. Class-balance experiment
-"""
+# Visualizes how well the selected model identifies lapsed customers.
+import matplotlib.pyplot as plt
+from sklearn.metrics import confusion_matrix
+
+# Generate confusion matrix
+cm = confusion_matrix(y_test, selected_pred, labels=[0, 1])
+
+plt.figure(figsize=(6, 5))
+
+plt.imshow(cm, cmap="Blues")
+plt.title("Random Forest - Confusion Matrix")
+plt.xlabel("Predicted Label")
+plt.ylabel("Actual Label")
+
+plt.xticks([0, 1], ["Not Lapsed", "Lapsed"])
+plt.yticks([0, 1], ["Not Lapsed", "Lapsed"])
+
+# Display values inside cells
+for i in range(2):
+    for j in range(2):
+        plt.text(j, i, cm[i, j], ha="center", va="center", fontsize=14)
+
+plt.colorbar(label="Number of Customers")
+plt.tight_layout()
+plt.savefig(os.path.join(CHARTS, "random_forest_confusion_matrix.png"), dpi=300)
+plt.show()
+
+"""## 7. Class-balance experiment"""
 
 from sklearn.base import clone
 
@@ -400,8 +498,64 @@ print(confusion_matrix(y_test, log_balanced.predict(X_test), labels=[0, 1]))
 * Random duplication adds no new
 customers, only more weight on the existing lapsed ones. That is why precision doesn’t improve.
 
-## 8. Interpret, Persist and Use
+### Class-Balance Experiment — Business Interpretation
+
+The original Logistic Regression model achieved a recall of approximately 65% for the lapsed customer class. To improve the detection of potentially lapsing customers, I applied random oversampling to the minority class in the training dataset only, increasing the lapsed-class count from 354 to 570.
+
+This demonstrates that oversampling can improve lapse detection, although the additional false positives may increase retention campaign costs.
+
+This experiment uses Logistic Regression and is separate from the selected Random Forest model.
 """
+
+# Logistic Regression vs Random Forest comparison(compares precision, recall and F1-score using the same test dataset)
+import numpy as np
+import matplotlib.pyplot as plt
+from sklearn.metrics import (precision_score, recall_score, f1_score)
+
+# Generate predictions
+log_pred = log_grid.best_estimator_.predict(X_test)
+rf_pred = rf_grid.best_estimator_.predict(X_test)
+
+# Calculate metrics
+models = ["Logistic Regression", "Random Forest"]
+
+precision_values = [
+    precision_score(y_test, log_pred, zero_division=0),
+    precision_score(y_test, rf_pred, zero_division=0)
+]
+
+recall_values = [
+    recall_score(y_test, log_pred, zero_division=0),
+    recall_score(y_test, rf_pred, zero_division=0)
+]
+
+f1_values = [
+    f1_score(y_test, log_pred, zero_division=0),
+    f1_score(y_test, rf_pred, zero_division=0)
+]
+
+x = np.arange(len(models))
+width = 0.25
+
+plt.figure(figsize=(10, 5))
+
+plt.bar(x - width, precision_values, width, label="Precision")
+plt.bar(x, recall_values, width, label="Recall")
+plt.bar(x + width, f1_values, width, label="F1-score")
+
+plt.title("Model Performance Comparison")
+plt.xlabel("Machine Learning Models")
+plt.ylabel("Score")
+plt.xticks(x, models)
+plt.ylim(0, 1)
+plt.legend()
+plt.grid(axis="y", linestyle="--", alpha=0.4)
+
+plt.tight_layout()
+plt.savefig(os.path.join(CHARTS, "model_performance_comparison.png"), dpi=300)
+plt.show()
+
+"""## 8. Interpret, Persist and Use"""
 
 import joblib
 
@@ -436,25 +590,92 @@ print("\nSaved:", model_path)
 print("Reloaded model reproduces the test predictions exactly:", same)
 assert same
 
-# (c) Retention list for Premium customers in the test set
+# (c) Create a leakage-free Premium retention list
+# Use only completed orders before September 1, 2025.
+
+cutoff = pd.Timestamp("2025-09-01")
+
+# 1. Build historical RFM using pre-cutoff orders only
+historical_orders = orders[(orders["order_ts"] < cutoff) & (orders["status"] == "completed")].copy()
+
+historical_rfm = historical_orders.groupby("customer_id").agg(
+    last_order_ts=("order_ts", "max"),
+    frequency=("order_id", "nunique"),
+    monetary=("order_amount", "sum")
+).reset_index()
+
+historical_rfm["recency"] = (cutoff - historical_rfm["last_order_ts"]).dt.days
+
+historical_rfm = historical_rfm[["customer_id", "recency", "frequency", "monetary"]]
+
+print("Historical RFM customers:", len(historical_rfm))
+
+# 2. Fit historical K-means segmentation using pre-cutoff RFM
+historical_features = ["recency", "frequency", "monetary"]
+
+historical_scaler = StandardScaler()
+X_historical = historical_scaler.fit_transform(historical_rfm[historical_features])
+
+historical_kmeans = KMeans(n_clusters=4, n_init=10, random_state=42)
+
+historical_rfm["segment_id"] = historical_kmeans.fit_predict(X_historical)
+
+# 3. Identify the historically highest-spending segment
+historical_profile = historical_rfm.groupby("segment_id").agg(
+    customer_count=("customer_id", "size"),
+    mean_recency=("recency", "mean"),
+    mean_frequency=("frequency", "mean"),
+    mean_monetary=("monetary", "mean")
+).round(2)
+
+historical_premium_segment = (historical_profile["mean_monetary"].idxmax())
+
+historical_rfm["is_premium"] = (historical_rfm["segment_id"] == historical_premium_segment)
+
+print("\nHistorical segment profile:")
+print(historical_profile)
+print("\nHistorical Premium segment:", historical_premium_segment)
+print("Historical Premium customers:", int(historical_rfm["is_premium"].sum()))
+
+# 4. Create predictions for the untouched test customers
 test_ids = model_df.loc[X_test.index, "customer_id"].reset_index(drop=True)
+
 retention = pd.DataFrame({
     "customer_id": test_ids,
-    "lapse_probability": selected.predict_proba(X_test)[:, 1].round(2),
-    "actually_lapsed": y_test.reset_index(drop=True).values,
+    "lapse_probability": selected.predict_proba(X_test)[:, 1],
+    "actually_lapsed": y_test.reset_index(drop=True).values
 })
-retention = retention.merge(rfm[["customer_id", "is_premium"]], on="customer_id", how="left")
-retention["is_premium"] = retention["is_premium"].fillna(False).astype(bool)
 
-premium_test = retention[retention["is_premium"]]
+# 5. Merge the historically calculated Premium flag
+retention = retention.merge(historical_rfm[["customer_id", "is_premium"]],on="customer_id",how="left")
+
+retention["is_premium"] = (retention["is_premium"].fillna(False).astype(bool))
+
+# 6. Select the ten highest-risk Premium customers
+premium_test = retention[retention["is_premium"]].copy()
+
 print("\nPremium customers in the test set:", len(premium_test))
-top = premium_test.sort_values("lapse_probability", ascending=False).head(10)
-top = top[["customer_id", "lapse_probability", "actually_lapsed"]]
-top.to_csv(os.path.join(OUT, "retention_list.csv"), index=False)
-print(top.to_string(index=False))
-print("Of these", len(top), "customers,", int(top["actually_lapsed"].sum()), "truly lapsed")
-print("LIMITATION: the Premium flag comes from the whole-window RFM, which includes September, "
-      "so this retention list is illustrative and not a leakage-free evaluation.")
+
+top = premium_test.sort_values("lapse_probability",ascending=False).head(10)
+
+# Evaluation file: includes actual outcomes for retrospective analysis
+evaluation_path = os.path.join(OUT, "retention_list_evaluation.csv")
+
+top[["customer_id","lapse_probability","actually_lapsed"]].to_csv(evaluation_path, index=False)
+
+# Operational-style list: excludes the actual outcome
+operational_path = os.path.join(OUT, "retention_list.csv")
+
+top[["customer_id","lapse_probability"]].to_csv(operational_path, index=False)
+
+print("\nTop Premium customers by predicted lapse probability:")
+print(top[["customer_id","lapse_probability","actually_lapsed"]].to_string(index=False))
+
+print("\nOf these", len(top), "customers,",int(top["actually_lapsed"].sum()), "truly lapsed")
+
+print("\nSaved evaluation list:", evaluation_path)
+print("Saved operational list:", operational_path)
+
 
 # Acceptance check for Part B outputs
 seg = pd.read_csv(os.path.join(OUT, "customer_segments.csv"))
@@ -464,6 +685,31 @@ premium_ids = seg.loc[seg["is_premium"], "segment_id"].unique()
 print("Premium segment:", list(premium_ids), "| highest-mean-monetary segment:", mean_monetary.idxmax())
 assert list(premium_ids) == [mean_monetary.idxmax()]
 print("retention_list.csv columns:", pd.read_csv(os.path.join(OUT, "retention_list.csv")).columns.tolist())
+
+
+# Validate the historical retention outputs
+
+historical_check = pd.read_csv(os.path.join(OUT, "retention_list_evaluation.csv"))
+operational_check = pd.read_csv(os.path.join(OUT, "retention_list.csv"))
+
+# Both files should contain the same selected customers
+assert len(historical_check) <= 10
+assert len(operational_check) == len(historical_check)
+
+# Operational file must not contain future outcome information
+assert "actually_lapsed" not in operational_check.columns
+
+# Historical evaluation file should contain actual outcomes
+assert "actually_lapsed" in historical_check.columns
+
+# Verify no duplicate customer IDs
+assert historical_check["customer_id"].is_unique
+assert operational_check["customer_id"].is_unique
+
+print("Historical retention evaluation:", historical_check.shape)
+print("Operational retention list:", operational_check.shape)
+print("Operational list excludes actual future outcomes.")
+print("Historical retention checks passed.")
 
 """## One-line business readings
 
@@ -482,7 +728,56 @@ print("retention_list.csv columns:", pd.read_csv(os.path.join(OUT, "retention_li
 * **Cancellation_rate (-0.12):** the sign is counter-intuitive but small. It is probably an overlap with frequency, so avoid concluding that cancellations reduce lapsing.
 
 
-**The retention list: what the result really shows**
+**The retention list: business interpretation**
 
-The top 10 Premium customers have predicted lapse probabilities of only 0.45 to 0.50, and just 1 of the 10 truly lapsed. This is not a bug. The Premium flag uses whole-window RFM, which includes September spending, so customers who ordered in September look like high-value customers. Those are the same customers who did not lapse. This is why the list is illustrative and not a fair evaluation.
+The Premium flag is calculated using historical RFM data from orders before
+September 1, 2025, avoiding the use of September activity when identifying
+high-value customers.
+
+The top 10 Premium customers are ranked by predicted lapse probability.
+In the holdout evaluation, 2 of these 10 customers actually lapsed.
+
+This is a retrospective evaluation on the test set. It does not guarantee
+that the same customers will lapse in a future campaign. The predicted
+probabilities are used for ranking and have not been separately calibrated.
+
 """
+
+# Shows which features contributed most to the Random Forest model's predictions.
+import pandas as pd
+import matplotlib.pyplot as plt
+
+# Extract the selected Random Forest pipeline
+rf_model = rf_grid.best_estimator_
+
+# Extract preprocessing and model steps
+preprocessor = rf_model.named_steps["prep"]
+classifier = rf_model.named_steps["model"]
+
+# Get transformed feature names
+feature_names = preprocessor.get_feature_names_out()
+
+# Get feature importance scores
+importance_values = classifier.feature_importances_
+
+# Create feature importance DataFrame
+importance_df = pd.DataFrame({
+    "Feature": feature_names,
+    "Importance": importance_values
+})
+
+# Select top 15 features
+top_features = (importance_df.sort_values("Importance", ascending=False).head(15).sort_values("Importance"))
+
+plt.figure(figsize=(10, 7))
+
+plt.barh(top_features["Feature"], top_features["Importance"])
+
+plt.title("Top 15 Random Forest Feature Importances")
+plt.xlabel("Importance Score")
+plt.ylabel("Features")
+plt.grid(axis="x", linestyle="--", alpha=0.4)
+
+plt.tight_layout()
+plt.savefig(os.path.join(CHARTS, "random_forest_feature_importance.png"), dpi=300)
+plt.show()
