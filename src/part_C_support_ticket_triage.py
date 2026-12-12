@@ -1,6 +1,6 @@
 # !git clone https://github.com/poompavai-muni/Instamart_Customer_Intelligence_and_Support_Copilot.git
 
-# import os
+import os
 # List the contents of the cloned directory to verify its structure
 # os.listdir('Instamart_Customer_Intelligence_and_Support_Copilot')
 
@@ -261,6 +261,7 @@ def run_model_calls(tickets, system_prompt, token_budget=None, verbose=True):
         except mock_llm.TransientLLMError:
             stats["permanent_errors"] += 1
             record["status"] = "failed_llm_error"
+            record["cumulative_tokens"] = running_total
             records.append(record)
             continue
         record["status"] = "called"                  # Task 5 turns this into a validated status
@@ -302,11 +303,22 @@ def validate_reply(reply):
     else:
         is_json = True
 
-    if is_json:
-        category = data.get("category") if isinstance(data, dict) else None
-        if isinstance(category, str) and category in CATEGORIES:
+        if is_json:
+          if not isinstance(data, dict):
+            return "flagged_invalid_output", None
+
+        category = data.get("category")
+        reason = data.get("reason")
+
+        if (
+            isinstance(category, str)
+            and category in CATEGORIES
+            and isinstance(reason, str)
+            and reason.strip() != ""
+        ):
             return "classified_json", category
-        # valid JSON but the category is missing or outside the list -> NO keyword fallback
+
+        # Valid JSON is not necessarily valid output.
         return "flagged_invalid_output", None
 
     # step 2: not JSON -> accept only if EXACTLY ONE allowed category word is present
@@ -365,9 +377,12 @@ def evaluate_run(checked, tickets, stats):
         "classified_keyword": n_keyword,
         "classified": n_classified,
         "correct": n_correct,
-        "accuracy_%": round(n_correct / n_classified * 100, 1),
+        "accuracy_%": round(n_correct / n_classified * 100, 1)if n_classified else 0,
+        "eligible_tickets": len(checked[~checked["status"].isin(["skipped_empty", "flagged_long"])]),
+        "coverage_%": round(n_classified / len(checked[~checked["status"].isin(["skipped_empty", "flagged_long"])]) * 100, 1)
+                          if len(checked[~checked["status"].isin(["skipped_empty", "flagged_long"])]) else 0,
         "total_tokens": total_tokens,
-        "tokens_per_classified": round(total_tokens / n_classified, 1),
+        "tokens_per_classified": round(total_tokens / n_classified, 1)if n_classified else 0,
     }
     return summary, classified
 
@@ -492,3 +507,93 @@ for _, r in saved.iterrows():
 print("\nCHECK PASSED: all 164 routes agree with the routing rules")
 
 """Cost. The few-shot prompt costs 156.3 tokens per classified ticket against 70.3 for zero-shot (22,972 vs 10,336 tokens in total for the 156 calls), about 2.2 times as much, because its 119-token prompt is sent with every ticket. Validated by rules: 147 of 156 model replies passed automatic checks, 135 as strict JSON with an allowed category and 12 by the single-category-word rule. Sent to humans: 17 tickets in the final run (9 invalid model outputs, 4 empty tickets, 4 over-long tickets) and, in the zero-shot budget demo at 6,000 tokens, 65 tickets stopped by the budget. Fraud tickets and tickets from Premium customers are routed by rule to the security team and the premium desk with HIGH priority, and the model never overrides these rules."""
+
+# Support Ticket Category Distribution
+import os
+import pandas as pd
+import matplotlib.pyplot as plt
+
+# Create the chart output directory
+CHART_DIR = os.path.join("outputs", "charts")
+os.makedirs(CHART_DIR, exist_ok=True)
+
+# Load the final Part C results
+triage_df = pd.read_csv("outputs/triage_results.csv")
+
+# Count tickets by category
+category_counts = (triage_df["category"].dropna().value_counts().reindex(["billing", "delivery", "technical", "fraud"], fill_value=0))
+
+# Create the bar chart
+plt.figure(figsize=(9, 5))
+bars = plt.bar(category_counts.index, category_counts.values)
+
+plt.title("Support Tickets by Category", fontsize=14)
+plt.xlabel("Ticket Category")
+plt.ylabel("Number of Tickets")
+plt.grid(axis="y", alpha=0.3)
+
+# Add count labels above the bars
+for bar in bars:
+    height = bar.get_height()
+    plt.text(bar.get_x() + bar.get_width() / 2, height, str(int(height)), ha="center", va="bottom")
+
+plt.tight_layout()
+
+# Save the chart
+chart_path = os.path.join(CHART_DIR, "ticket_category_distribution.png")
+plt.savefig(chart_path, dpi=300, bbox_inches="tight")
+plt.show()
+
+"""**Business insight:** Technical tickets have the highest count (39), while fraud tickets have the lowest (34). The distribution is relatively balanced across all four categories."""
+
+# Ticket Routing Distribution (shows how the 164 support tickets are distributed across the four routing destinations)
+routes = ["Security Team", "Premium Desk", "Support Queue", "Human Review"]
+
+counts = [34, 11, 102, 17]
+
+plt.figure(figsize=(9, 5))
+
+bars = plt.bar(routes, counts)
+
+plt.title("Support Tickets by Routing Destination", fontsize=14)
+plt.xlabel("Routing Destination")
+plt.ylabel("Number of Tickets")
+plt.ylim(0, 115)
+plt.grid(axis="y", alpha=0.3)
+
+for bar in bars:
+    height = bar.get_height()
+    plt.text(bar.get_x() + bar.get_width() / 2, height + 1, str(int(height)), ha="center", va="bottom")
+
+plt.tight_layout()
+
+plt.savefig(os.path.join(CHART_DIR, "ticket_routing_distribution.png"), dpi=300, bbox_inches="tight")
+plt.show()
+
+"""**Business insight:** The support queue receives the largest workload (102 tickets), while 34 fraud tickets are escalated to the security team. The 17 tickets requiring human review demonstrate the importance of fallback handling when automated classification cannot safely determine a category."""
+
+# Ticket Priority Distribution (compares the number of tickets marked HIGH and NORMAL priority)
+priorities = ["HIGH", "NORMAL"]
+counts = [45, 119]
+
+plt.figure(figsize=(8, 5))
+
+bars = plt.bar(priorities, counts)
+
+plt.title("Support Tickets by Priority", fontsize=14)
+plt.xlabel("Priority Level")
+plt.ylabel("Number of Tickets")
+plt.ylim(0, 135)
+plt.grid(axis="y", alpha=0.3)
+
+for bar in bars:
+    height = bar.get_height()
+    percentage = height / sum(counts) * 100
+
+    plt.text(bar.get_x() + bar.get_width() / 2, height + 1, f"{int(height)} ({percentage:.1f}%)", ha="center", va="bottom")
+
+plt.tight_layout()
+plt.savefig(os.path.join(CHART_DIR, "ticket_priority_distribution.png"), dpi=300, bbox_inches="tight")
+plt.show()
+
+"""**Business insight:** 119 tickets (72.6%) have NORMAL priority, while 45 (27.4%) are HIGH priority. Fraud and Premium customer tickets receive HIGH priority under your routing rules."""

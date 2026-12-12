@@ -1,6 +1,8 @@
-# import os
+#!git clone https://github.com/poompavai-muni/Instamart_Customer_Intelligence_and_Support_Copilot.git
+
+#import os
 # List the contents of the cloned directory to verify its structure
-# os.listdir('Instamart_Customer_Intelligence_and_Support_Copilot')
+#os.listdir('Instamart_Customer_Intelligence_and_Support_Copilot')
 
 # Commented out IPython magic to ensure Python compatibility.
 # %cd Instamart_Customer_Intelligence_and_Support_Copilot
@@ -376,10 +378,27 @@ def search_policy(query):
     return {"results": retrieve(query)}
 
 def calculate_refund(order_amount, delivery_minutes):
-    """Refund rule: more than 45 minutes -> 100% of the order amount, otherwise 0."""
-    if delivery_minutes is None or delivery_minutes <= LATE_MINUTES:    # no delivery time = never delivered
+    """
+    Refund rule:
+    More than 45 minutes -> 100% refund.
+    45 minutes or less, or missing delivery time -> no refund.
+    """
+    if delivery_minutes is None:
         return {"refund_inr": 0.0}
-    return {"refund_inr": round(float(order_amount), 2)}
+
+    delivery_minutes = float(delivery_minutes)
+    order_amount = float(order_amount)
+
+    if not math.isfinite(delivery_minutes) or not math.isfinite(order_amount):
+        return {"error": "invalid order amount or delivery time"}
+
+    if order_amount < 0:
+        return {"error": "order amount cannot be negative"}
+
+    if delivery_minutes <= LATE_MINUTES:
+        return {"refund_inr": 0.0}
+
+    return {"refund_inr": round(order_amount, 2)}
 
 def _write_ledger(tool_name, order_id, refund_inr):
     """Append ONE JSON line (with a timestamp and the tool name) to the ledger file."""
@@ -390,11 +409,64 @@ def _write_ledger(tool_name, order_id, refund_inr):
         f.write(json.dumps(line) + "\n")
 
 def issue_refund(order_id, refund_inr):
-    """Record an automatic refund. Safety guard: refunds above INR 1000 are never issued automatically."""
-    if refund_inr > ESCALATION_LIMIT_INR:
-        return {"error": "refund above INR 1000 must be escalated to a human"}
-    _write_ledger("issue_refund", order_id, refund_inr)
-    return {"refund_inr": refund_inr}
+    """
+    Validate the order and independently calculate the refund
+    before recording an automatic refund.
+    """
+
+    # 1. Retrieve the real order from SQLite
+    order = get_order(order_id)
+
+    if "error" in order:
+        return {"error": order["error"]}
+
+    # 2. Only completed orders can receive automatic refunds
+    if order["status"] != "completed":
+        return {"error": "only completed orders are eligible for refunds"}
+
+    # 3. Calculate the permitted refund using database values
+    calculation = calculate_refund(order["order_amount"], order["delivery_minutes"])
+
+    if "error" in calculation:
+        return {"error": calculation["error"]}
+
+    expected_refund = calculation["refund_inr"]
+
+    # 4. Reject requests when the policy permits no refund
+    if expected_refund <= 0:
+        return {"error": "order does not qualify for a refund"}
+
+    # 5. Validate the amount supplied by the agent
+    try:
+        requested_refund = float(refund_inr)
+    except (TypeError, ValueError):
+        return {"error": "invalid refund amount"}
+
+    if not math.isfinite(requested_refund) or requested_refund <= 0:
+        return {"error": "refund amount must be a positive finite number"}
+
+    # 6. Reject amounts that do not match the policy calculation
+    if not math.isclose(requested_refund, expected_refund, rel_tol=0, abs_tol=0.01):
+        return {
+            "error": "requested refund does not match the calculated refund",
+            "expected_refund_inr": expected_refund
+        }
+
+    # 7. Large refunds must be handled by a human
+    if expected_refund > ESCALATION_LIMIT_INR:
+        return {
+            "error": "refund above INR 1000 must be escalated to a human",
+            "expected_refund_inr": expected_refund
+        }
+
+    # 8. Record only after all validations pass
+    _write_ledger("issue_refund", order_id, expected_refund)
+
+    return {
+        "order_id": order_id,
+        "refund_inr": expected_refund,
+        "status": "refund_recorded"
+    }
 
 def escalate_to_human(order_id, refund_inr):
     """Record that a human must decide this refund."""
@@ -445,6 +517,7 @@ def run_tool(name, arguments):
     return TOOL_MAP[name](**arguments)
 
 # Check everything
+import math
 names = [t["name"] for t in TOOLS_SPEC]
 print("\nTools in TOOLS_SPEC:", names)
 assert len(TOOLS_SPEC) == 5 and set(names) == set(TOOL_MAP), "TOOLS_SPEC and TOOL_MAP must list the same 5 tools"
@@ -480,7 +553,8 @@ real_ledger = LEDGER_PATH
 LEDGER_PATH = "outputs/test_ledger.jsonl"
 if os.path.exists(LEDGER_PATH):
     os.remove(LEDGER_PATH)
-assert run_tool("issue_refund", {"order_id": "ORD-100048", "refund_inr": 128.25}) == {"refund_inr": 128.25}
+assert run_tool("issue_refund", {"order_id": "ORD-100048", "refund_inr": 128.25}) == {
+    "order_id": "ORD-100048", "refund_inr": 128.25, "status": "refund_recorded"}
 assert run_tool("escalate_to_human", {"order_id": "ORD-100145", "refund_inr": 1999.0}) == {"refund_inr": 1999.0}
 assert "error" in run_tool("issue_refund", {"order_id": "ORD-100145", "refund_inr": 1999.0})   # guard
 with open(LEDGER_PATH, encoding="utf-8") as f:
@@ -495,6 +569,53 @@ os.remove(LEDGER_PATH)
 LEDGER_PATH = real_ledger
 assert run_tool("no_such_tool", {}) == {"error": "unknown tool: no_such_tool"}
 print("\nCHECK PASSED: ledger tools append one JSON line each (timestamp + tool name); a refund above 1000 is refused")
+
+import math
+# Test 1: Invalid order ID
+result = issue_refund("INVALID_ORDER_ID", 500)
+print("Test 1:", result)
+assert "error" in result
+assert result["error"] == "order not found"
+
+
+# Test 2: A refund amount that is not permitted
+# The order ID may exist, but the requested amount is deliberately incorrect.
+with sqlite3.connect(DB_PATH) as con:
+    test_order = con.execute("""
+        SELECT order_id
+        FROM orders
+        WHERE status = 'completed'
+          AND delivery_minutes > 45
+          AND order_amount > 0
+        LIMIT 1
+    """).fetchone()
+
+if test_order:
+    order_id = test_order[0]
+    result = issue_refund(order_id, 1.00)
+    print("Test 2:", result)
+    assert "error" in result
+    assert "does not match" in result["error"]
+
+
+# Test 3: An order with no refund eligibility
+with sqlite3.connect(DB_PATH) as con:
+    test_order = con.execute("""
+        SELECT order_id
+        FROM orders
+        WHERE status = 'completed'
+          AND delivery_minutes <= 45
+        LIMIT 1
+    """).fetchone()
+
+if test_order:
+    result = issue_refund(test_order[0], 100.00)
+    print("Test 3:", result)
+    assert "error" in result
+    assert "does not qualify" in result["error"]
+
+
+print("\nRefund safety rejection tests completed.")
 
 """## 6. The ReAct loop"""
 
@@ -883,3 +1004,182 @@ A **planner** replans only on an error, so **NOT_FOUND would trigger a replan (a
 
 I would choose **ReAct** here. The next action depends on data (status, delivery minutes, amounts above INR 1,000 go to a human), and a wrong step can pay money. Checking each observation before acting is safer, and with at most five tools and hard limits (6 iterations, 6,000 tokens, 10 seconds) the extra calls cost little. **At scale I would plan the fixed lookups once and keep ReAct for the decision.**
 """
+
+# RAG Evaluation Performance
+import os
+import matplotlib.pyplot as plt
+
+# 1. Create chart output directory
+CHARTS = os.path.join(ROOT, "outputs", "charts")
+os.makedirs(CHARTS, exist_ok=True)
+
+# 2. Evaluation results from the Part D RAG evaluation
+metrics = ["Correct document\nretrieved", "Expected fact\nin answer", "Correct fallback\nresponse"]
+
+passed = [12, 12, 2]
+total = [12, 12, 2]
+
+percentages = [(p / t) * 100 for p, t in zip(passed, total)]
+
+# 3. Create bar chart
+plt.figure(figsize=(9, 5))
+
+bars = plt.bar(metrics, percentages)
+
+plt.title("Policy RAG Evaluation Performance")
+plt.xlabel("Evaluation Metric")
+plt.ylabel("Pass Rate (%)")
+plt.ylim(0, 115)
+
+# 4. Add pass counts and percentages
+for bar, p, t, percentage in zip(bars, passed, total, percentages):
+    plt.text(
+        bar.get_x() + bar.get_width() / 2,
+        bar.get_height() + 2,
+        f"{p}/{t} ({percentage:.0f}%)",
+        ha="center",
+        va="bottom"
+    )
+
+plt.tight_layout()
+
+# 5. Save chart
+chart_path = os.path.join(CHARTS,"RAG_evaluation_performance.png")
+
+plt.savefig(chart_path, dpi=300, bbox_inches="tight")
+plt.show()
+
+# Agent Scenario Performance
+
+import os
+import matplotlib.pyplot as plt
+
+scenario_ids = list(by_id.keys())
+
+llm_calls = [by_id[s]["llm_calls"] for s in scenario_ids]
+
+statuses = [by_id[s]["status"] for s in scenario_ids]
+
+plt.figure(figsize=(10, 6))
+
+bars = plt.bar(scenario_ids, llm_calls)
+
+plt.title("Agent Scenario Performance")
+plt.xlabel("Agent Scenario")
+plt.ylabel("Number of LLM Calls")
+
+for bar, calls, status in zip(bars, llm_calls, statuses):
+    plt.text(
+        bar.get_x() + bar.get_width() / 2,
+        bar.get_height() + 0.1,
+        f"{calls} calls\n{status}",
+        ha="center",
+        va="bottom",
+        fontsize=8
+    )
+
+plt.tight_layout()
+
+chart_path = os.path.join(CHARTS ,"agent_scenario_performance.png")
+
+plt.savefig(chart_path, dpi=300, bbox_inches="tight")
+plt.show()
+
+# Agent Token Consumption
+
+scenario_ids = list(by_id.keys())
+
+tokens = [by_id[s]["tokens_used"] for s in scenario_ids]
+
+total_tokens = sum(tokens)
+average_tokens = total_tokens / len(tokens)
+
+plt.figure(figsize=(10, 6))
+
+bars = plt.bar(scenario_ids, tokens)
+
+plt.title("Agent Token Consumption by Scenario")
+plt.xlabel("Agent Scenario")
+plt.ylabel("Tokens Used")
+
+for bar, value in zip(bars, tokens):
+    plt.text(
+        bar.get_x() + bar.get_width() / 2,
+        bar.get_height() + 20,
+        str(value),
+        ha="center",
+        va="bottom"
+    )
+
+plt.axhline(
+    y=average_tokens,
+    linestyle="--",
+    label=f"Average: {average_tokens:.0f} tokens"
+)
+
+plt.legend()
+plt.tight_layout()
+
+chart_path = os.path.join(CHARTS,"agent_token_consumption.png")
+
+plt.savefig(chart_path, dpi=300, bbox_inches="tight")
+plt.show()
+
+print("Total tokens:", total_tokens)
+print("Average tokens per scenario:", round(average_tokens, 2))
+
+# Chunk Overlap Comparison
+import os
+import matplotlib.pyplot as plt
+import numpy as np
+
+# Evaluation results
+overlap_labels = ["10-word overlap\n(15 chunks)", "No overlap\n(13 chunks)"]
+
+doc_retrieval = [12, 12]
+fact_in_answer = [12, 10]
+fallback = [2, 2]
+
+# Convert results into percentages
+doc_pct = [value / 12 * 100 for value in doc_retrieval]
+fact_pct = [value / 12 * 100 for value in fact_in_answer]
+fallback_pct = [value / 2 * 100 for value in fallback]
+
+x = np.arange(len(overlap_labels))
+width = 0.24
+
+plt.figure(figsize=(11, 6))
+
+bars1 = plt.bar(x - width, doc_pct, width, label="Expected document in top 3")
+
+bars2 = plt.bar(x, fact_pct, width, label="Expected fact in answer")
+
+bars3 = plt.bar(x + width, fallback_pct, width, label="Unanswerable question fallback")
+
+plt.title("Chunk Overlap Comparison")
+plt.xlabel("Chunking Configuration")
+plt.ylabel("Evaluation Success (%)")
+plt.xticks(x, overlap_labels)
+plt.ylim(0, 120)
+plt.legend()
+
+# Display exact scores above each bar
+score_labels = [["12/12", "12/12"],["12/12", "10/12"],["2/2", "2/2"]]
+
+for bars, labels in zip([bars1, bars2, bars3], score_labels):
+    for bar, label in zip(bars, labels):
+        plt.text(
+            bar.get_x() + bar.get_width() / 2,
+            bar.get_height() + 2,
+            label,
+            ha="center",
+            va="bottom",
+            fontsize=9
+        )
+
+plt.tight_layout()
+
+chart_path = os.path.join(CHARTS, "chunk_overlap_comparison.png")
+
+plt.savefig(chart_path, dpi=300, bbox_inches="tight")
+plt.show()
