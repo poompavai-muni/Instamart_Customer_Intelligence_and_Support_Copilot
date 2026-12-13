@@ -20,15 +20,16 @@ How the Parts connect: Part B reads Part A's clean orders and customers. Part C 
 | Path | Purpose |
 |---|---|
 | `generate_data.py`, `mock_llm.py` | The two supplied files, unmodified |
-| `requirements.txt`, `.gitignore` | Pinned libraries; ignores `.env`, `.venv/`, `venv/`, `__pycache__/` |
-| `src/part_A_data_foundation_clean_store_query.py` | Part A scripts (audit, clean and store, validate, SQL runner, pandas analysis) |
+| `requirements.txt`, `.gitignore` | Dependencies and Git exclusions |
+| `src/part_A_data_foundation_clean_store_query.py` | Part A scripts (audit, clean and store, validate, SQLite storage, pandas analysis) |
 | `sql/queries.sql` | The seven SQL queries |
-| `src/part_B_customer_intelligence_segments_and_lapse_prediction.py` | Part B |
-| `src/part_C_support_ticket_triage.py` | Part C |
-| `src/part_D_policy_rag_assistant_and_refund_agent.py` | Part D |
+| `src/part_B_customer_intelligence_segments_and_lapse_prediction.py` | Part B RFM analysis, customer segmentation and lapse prediction|
+| `src/part_C_support_ticket_triage.py` | Part C guarded support-ticket classification and routing|
+| `src/part_D_policy_rag_assistant_and_refund_agent.py` | Part D policy retrieval, grounded answers and refund agent|
 | `data/raw/`, `data/clean/`, `data/policies/`, `data/instamart.db` | Raw, cleaned and policy data, and the SQLite database |
-| `outputs/`, `state/` | Result files and agent checkpoints |
+| `outputs/`, `state/` | Analysis results, evaluation results and charts , Agent checkpoints and recovery state |
 | `notebooks/` | Optional companion notebooks with explanations; the scripts above are the reproducible pipeline |
+| `tools/`  |Project tool definitions, if applicable  |
 
 Rules followed throughout: only the Python standard library, pandas, numpy, scikit-learn and joblib are used; every random step uses seed 42; no chart is committed; no image is included.
 
@@ -42,10 +43,10 @@ Run these commands from a clean clone, in order. Python 3.11 or newer is require
 4. `source .venv/bin/activate` (on Windows: `.venv\Scripts\activate`)
 5. `pip install -r requirements.txt`
 6. `python generate_data.py`
-7. `python -m src.part_A_data_foundation_clean_store_query.py`
-8. `python -m src.part_B_customer_intelligence_segments_and_lapse_prediction.py`
-9. `python -m src.part_C_support_ticket_triage.py`
-10. `python -m src.part_D_policy_rag_assistant_and_refund_agent.py`
+7. `python -m src.part_A_data_foundation_clean_store_query`
+8. `python -m src.part_B_customer_intelligence_segments_and_lapse_prediction`
+9. `python -m src.part_C_support_ticket_triage`
+10. `python -m src.part_D_policy_rag_assistant_and_refund_agent`
 11. `python mock_llm.py`
 
 What to look for:
@@ -277,7 +278,7 @@ The charts are saved in: outputs/charts/
 
 ## Part C - Support Ticket Triage with Guardrails
 
-`src/c_triage.py` processes `data/raw/tickets.csv` (164 tickets, read with `keep_default_na=False`) in file order.
+`src/part_C_support_ticket_triage.py` processes `data/raw/tickets.csv` (164 tickets, read with `keep_default_na=False`) in file order.
 
 **Input guardrails.** Before any model call, a ticket whose text is empty or whitespace gets `skipped_empty`, and a ticket with `est_tokens(text) > 400` gets `flagged_long`. Result: 4 empty tickets, 4 long tickets (each estimated at 734 tokens) and 156 eligible tickets. An assertion shows that none of them can reach the model.
 
@@ -336,9 +337,23 @@ Few-shot raised accuracy from 85.7% (126 of 147) to 100%, but it cost 22,972 tok
 
 **Which outputs were rule-validated and which went to humans.** 147 of the 156 model replies passed automatic rules (135 strict JSON, 12 by the single-category-word rule). 17 tickets went to human review in the final run: 9 invalid model outputs, 4 empty tickets and 4 over-long tickets; in the budget demo a further 65 tickets were stopped by the budget. The few-shot prompt costs 156.3 tokens per classified ticket against 70.3 for zero-shot.
 
+### Part C visualizations
+
+The following charts summarize the distribution and routing of support tickets processed by the triage system.
+
+| Chart | What it communicates |
+|---|---|
+| Ticket category distribution | Distribution of support tickets across billing, delivery, technical and fraud categories. |
+| Ticket priority distribution | Distribution of tickets across priority levels, highlighting the urgency of customer issues. |
+| Ticket routing distribution | Distribution of tickets across their assigned routing destinations, showing how the triage system directs support requests. |
+
+All three charts are saved in `outputs/charts/`.
+
 ## Part D - Policy RAG Assistant and Refund Agent
 
-`src/d_rag_agent.py` builds retrieval over the five policies in `data/policies/` and a refund agent that uses `data/instamart.db`.
+`src/part_D_policy_rag_assistant_and_refund_agent.py` builds retrieval over the five policies in `data/policies/` and a refund agent that uses the SQLite database at `data/instamart.db`.
+
+The system combines TF-IDF retrieval, grounded policy responses, tool calling, refund calculations, human escalation and checkpoint-based crash recovery.
 
 **Chunking.** Each document is split into chunks of 40 words with an overlap of 10 (a new chunk starts 30 words later; the file name is stored with every chunk): 15 chunks in total.
 
@@ -363,6 +378,16 @@ TF (term frequency) measures how often a word occurs inside one chunk, so a chun
 | 10 | 15 | 12/12 | 12/12 | 2/2 |
 | 0 | 13 | 12/12 | 10/12 | 2/2 |
 
+### Chunk overlap comparison
+
+The grouped bar chart compares the retrieval and answer-grounding performance of the two chunking configurations[Chunk Overlap Comparison](outputs/charts/chunk_overlap_comparison.png)
+
+The 10-word overlap configuration achieved 100% expected-fact accuracy (12/12), compared with 83.33% (10/12) without overlap. Both configurations achieved 100% expected-document retrieval and fallback correctness.
+
+The two failures without overlap occurred because important policy sentences were split across adjacent chunks. The 10-word overlap preserved the required sentence context and improved answer grounding.
+
+The 10-word overlap configuration was therefore retained for the final RAG evaluation.
+
 With zero overlap two questions break. "What delivery time makes a completed order eligible for a full refund?" (expected fact `more than 45 minutes`) returns only "receives a full refund of the order amount." because the sentence "If a completed order is delivered in more than 45 minutes, the customer receives a full refund of the order amount." starts in chunk 0 and ends in chunk 1 of `refund_policy.txt`, so no chunk holds it whole. "How soon is money returned when a payment fails but is deducted?" (expected fact `48 hours`) fails for the same reason: the sentence is cut after "returned automatically" and "within 48 hours" falls into the next chunk. The 10-word overlap keeps such sentences whole.
 
 ### Tools
@@ -381,10 +406,16 @@ With zero overlap two questions break. "What delivery time makes a completed ord
 
 `run_agent(user_message, scenario_id, max_iterations=6, token_limit=6000, time_limit_seconds=10)` starts with a system message containing `AGENT`, calls the model, executes requested tools (assistant message with `tool_calls`, then a `tool` message with a JSON string) and loops until a final answer. Each run is appended as one JSON line to `outputs/agent_runs.jsonl` with every step's tool, arguments and observation.
 
+### Agent scenario performance
+
+The chart compares the number of model calls required for each agent scenario and displays the resulting status[Agent Scenario Performance](outputs/charts/agent_scenario_performance.png)
+
+The scenarios demonstrate successful refunds, human escalation, refund denial, order-not-found handling and a maximum-iteration fallback. Scenario S7 demonstrates that the agent stops safely when it reaches its iteration limit.
+
 | Scenario | Status | Refund (INR) | Model calls | Tokens used |
 |---|---|---|---|---|
-| S1 | REFUND | 128.25 | 5 | 1,147 |
-| S2 | REFUND | 135.00 | 5 | 1,147 |
+| S1 | REFUND | 128.25 | 5 | 1,152 |
+| S2 | REFUND | 135.00 | 5 | 1,152 |
 | S3 | ESCALATE | 1,999.00 | 5 | 1,134 |
 | S4 | DENIED | 0.00 | 4 | 805 |
 | S5 | DENIED | 0.00 | 3 | 487 |
@@ -425,18 +456,31 @@ I would choose ReAct here. The next action depends on data (status, delivery min
 
 No real network call and no API key is used anywhere in this Part.
 
+### Part D visualizations
+
+The following charts evaluate policy retrieval quality, answer grounding, agent scenario performance and token consumption.
+
+| Chart | What it communicates |
+|---|---|
+| RAG evaluation performance | Summarizes policy retrieval and answer-grounding evaluation results, including expected document retrieval, expected facts in answers and fallback correctness. |
+| Chunk overlap comparison | Compares 0-word overlap and 10-word overlap configurations using correct document retrieval, expected fact in answer and fallback correctness. |
+| Agent scenario performance | Compares agent performance across seven scenarios, showing the number of LLM calls and the resulting scenario status, including refunds, denials, escalation and fallback handling. |
+| Agent token consumption (Expected vs Actual) | Compares expected token usage with actual token consumption across the seven agent scenarios to identify differences between the token budget and actual usage. |
+
+All Part D charts are saved in `outputs/charts/`.
+
 ## Limitations and Next Steps
 
 **Limitations**
 
-- **Retention-list evaluation is retrospective.** Premium membership is identified using historical RFM data before 2025-09-01, which avoids using the September lapse-label period to determine Premium membership. However, the top-10 result is based on one held-out test set and does not establish future campaign effectiveness. The predicted probabilities have not been independently calibrated.
+- **Retention-list temporal leakage:** The lapse prediction model uses features calculated before the 2025-09-01 cutoff. However, the illustrative Premium retention list uses the `is_premium` flag from the RFM segmentation snapshot dated 2025-10-01. Because this snapshot includes activity from the September lapse-label period, the Premium selection is not leakage-free. The top-10 retention result should be treated as an illustrative retrospective analysis, not as evidence of future campaign effectiveness.
 - **The data and the language model are simulated.** The data is synthetic with planted defects, and `mock_llm.py` is scripted: the Part C accuracies and the Part D agent path show that the pipeline, guardrails and loop work, not that a real model would reason correctly.
 - **Small test set.** The lapse test set contains 232 customers (89 lapsed), so the difference between the two models is small and should not be treated as conclusive.
 - **Over-sampling affects the precision-recall trade-off.** It improved recall in the Logistic Regression experiment but increased false positives. Its predicted probabilities require calibration before being used as real-world risk estimates.
 - **Median imputation** of ages and delivery times reduces variance and is simple to audit, but a model-based imputation might be more accurate.
 - **Retrieval is word-based.** TF-IDF misses paraphrases and word forms, and word-count chunking can cut a sentence in two (visible in the zero-overlap run); answers can begin mid-sentence.
 - **Regular-expression redaction** only finds the formats it was written for; names, addresses, and phone numbers with a prefix or spaces would pass through.
-- **Resume guarantee.** A crash between executing a tool and saving its checkpoint would repeat that tool on resume (at-least-once). Tools are not idempotent apart from the guard in `issue_refund`.
+- **Crash recovery and idempotency:** The agent saves checkpoints after tool observations. However, a crash between executing a side-effecting tool and saving its checkpoint can cause that tool to execute again after resume. Refund operations therefore require idempotency protection to prevent duplicate financial actions.
 - **Counts depend on prompt wording and library versions.** The budget-demo count (65) and the token totals depend on the exact prompts; estimator results carry small tolerances across scikit-learn versions.
 
 **Next steps**
