@@ -1,6 +1,24 @@
+```gitignore
+# Environment variables and virtual environments
 .env
 .venv/
 venv/
+
+# Python cache
 __pycache__/
-*.pyc
+*.py[cod]
 .ipynb_checkpoints/
+.pytest_cache/
+
+# Generated database
+data/instamart.db
+
+# Runtime agent logs and checkpoints
+outputs/refund_ledger.jsonl
+outputs/agent_runs.jsonl
+state/*.json
+
+# Operating system files
+.DS_Store
+Thumbs.db
+```
