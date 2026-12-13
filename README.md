@@ -12,8 +12,61 @@ All data is synthetic and fictional, produced by the supplied `generate_data.py`
 | B | RFM table, K-means segments (K = 4), PCA, leakage-aware lapse prediction, class-imbalance experiment, feature interpretation and a historical Premium retention list | `outputs/customer_segments.csv`, `outputs/lapse_model.joblib`, `outputs/retention_list.csv`, `outputs/retention_list_evaluation.csv` |
 | C | Input guardrails, PII redaction, zero-shot and few-shot prompts, retries, output validation, a token budget and routing | `outputs/triage_results.csv`, `outputs/triage_budget_demo.csv` |
 | D | TF-IDF retrieval over five policies, a grounded answer function, five tools, a ReAct refund agent with safety limits and crash recovery | `outputs/agent_runs.jsonl`, `outputs/refund_ledger.jsonl`, `state/` |
+|Model Deployment | Saved Random Forest pipeline integrated with FastAPI and Streamlit for customer lapse prediction | `reports/Instamart_Dashboard_Demo.pdf` |
 
 How the Parts connect: Part B reads Part A's clean orders and customers. Part C reads Part B's segment file to route tickets. Part D's agent reads Part A's database.
+
+## Table of Contents
+- [Project Overview](#project-overview)
+- [Repository Layout](#repository-layout)
+- [Reproduction Instructions](#reproduce)
+- [Part A – Data Foundation](#part-a---data-foundation-clean-store-query)
+- [Part B – Customer Intelligence](#part-b---customer-segments-and-lapse-prediction)
+- [Part C – Support Ticket Triage](#part-c---support-ticket-triage-with-guardrails)
+- [Part D – Policy RAG Assistant](#part-d---policy-rag-assistant-and-refund-agent)
+- [Dashboard Demonstration](#dashboard-demonstration)
+- [Limitations and Next Steps](#limitations-and-next-steps)
+
+## System Architecture
+
+The following flowchart illustrates the four components of the Instamart Customer Intelligence and Support Copilot and the separate model deployment workflow.
+
+```mermaid
+graph LR
+    A["Part A: Data Foundation<br/>Data Cleaning<br/>SQLite and SQL"]
+
+    B["Part B: Customer Intelligence<br/>RFM Analysis<br/>K-Means Segmentation<br/>Random Forest Prediction"]
+
+    C["Part C: Support Ticket Triage<br/>PII Redaction<br/>Guardrails<br/>Mock LLM Classification"]
+
+    D["Part D: Policy RAG Assistant<br/>TF-IDF Retrieval<br/>Question Answering<br/>Refund Agent"]
+
+    E["Saved Model<br/>lapse_model.joblib"]
+
+    F["FastAPI<br/>Prediction API"]
+
+    G["Streamlit<br/>Customer Dashboard"]
+
+    H["Project Outputs<br/>Customer Insights<br/>Lapse Predictions<br/>Support Automation"]
+
+    A --> B
+    B --> E
+    E --> F
+    F --> G
+    G --> H
+
+    C --> H
+    D --> H
+
+    style A fill:#e3f2fd,stroke:#1565c0
+    style B fill:#e8f5e9,stroke:#2e7d32
+    style C fill:#fff3e0,stroke:#ef6c00
+    style D fill:#f3e5f5,stroke:#7b1fa2
+    style E fill:#e0f2f1,stroke:#00796b
+    style F fill:#e0f2f1,stroke:#00796b
+    style G fill:#e0f2f1,stroke:#00796b
+    style H fill:#fce4ec,stroke:#c2185b
+```
 
 **Repository layout**
 
@@ -27,40 +80,123 @@ How the Parts connect: Part B reads Part A's clean orders and customers. Part C 
 | `src/part_C_support_ticket_triage.py` | Part C guarded support-ticket classification and routing|
 | `src/part_D_policy_rag_assistant_and_refund_agent.py` | Part D policy retrieval, grounded answers and refund agent|
 | `data/raw/`, `data/clean/`, `data/policies/`, `data/instamart.db` | Raw, cleaned and policy data, and the SQLite database |
-| `outputs/`, `state/` | Analysis results, evaluation results and charts , Agent checkpoints and recovery state |
+| `outputs/charts`, `state/` | Generated analysis and evaluation charts , Agent checkpoints and recovery state |
 | `notebooks/` | Optional companion notebooks with explanations; the scripts above are the reproducible pipeline |
 | `tools/`  |Project tool definitions, if applicable  |
+| `reports/Instamart_Dashboard_Demo.pdf` | PDF demonstration of three customer predictions |
+| `app.py' | Streamlit customer lapse prediction dashboard |
 
-Rules followed throughout: only the Python standard library, pandas, numpy, scikit-learn and joblib are used; every random step uses seed 42; no chart is committed; no image is included.
+Rules followed throughout: only the Python standard library, pandas, numpy, scikit-learn, joblib, fastapi, uvicorn, streamlit, requests and pydantic are used; every random step uses seed 42; no chart is committed; no image is included.
 
-## Reproduce
+## Reproduction Instructions
 
-Run these commands from a clean clone, in order. Python 3.11 or newer is required (tested on Python 3.12 and 3.13).
+Run the following commands from a clean clone of the repository, in order.
 
-1. `git clone https://github.com/poompavai-muni/Instamart_Customer_Intelligence_and_Support_Copilot.git`
-2. `cd Instamart_Customer_Intelligence_and_Support_Copilot`
-3. `python -m venv .venv`
-4. `source .venv/bin/activate` (on Windows: `.venv\Scripts\activate`)
-5. `pip install -r requirements.txt`
-6. `python generate_data.py`
-7. `python -m src.part_A_data_foundation_clean_store_query`
-8. `python -m src.part_B_customer_intelligence_segments_and_lapse_prediction`
-9. `python -m src.part_C_support_ticket_triage`
-10. `python -m src.part_D_policy_rag_assistant_and_refund_agent`
-11. `python mock_llm.py`
+**Requirements:** Python 3.11 or newer (tested with Python 3.12 and 3.13).
 
-What to look for:
+### 1. Clone the repository
 
-| Step | Expected evidence |
+```bash
+git clone https://github.com/poompavai-muni/Instamart_Customer_Intelligence_and_Support_Copilot.git
+cd Instamart_Customer_Intelligence_and_Support_Copilot
+```
+
+### 2. Create and activate a virtual environment
+
+```bash
+python -m venv .venv
+```
+
+Activate the environment:
+
+**Linux / macOS:**
+```bash
+source .venv/bin/activate
+```
+
+**Windows:**
+```bash
+.venv\Scripts\activate
+```
+
+### 3. Install dependencies
+
+```bash
+pip install -r requirements.txt
+```
+
+### 4. Generate the project data
+
+```bash
+python generate_data.py
+```
+
+### 5. Run Part A – Data Foundation
+
+```bash
+python -m src.part_A_data_foundation_clean_store_query
+```
+
+### 6. Run Part B – Customer Intelligence and Lapse Prediction
+
+```bash
+python -m src.part_B_customer_intelligence_segments_and_lapse_prediction
+```
+
+### 7. Run Part C – Support Ticket Triage
+
+```bash
+python -m src.part_C_support_ticket_triage
+```
+
+### 8. Run Part D – Policy RAG Assistant and Refund Agent
+
+```bash
+python -m src.part_D_policy_rag_assistant_and_refund_agent
+```
+
+### Expected Results
+
+| Command | Expected evidence |
 |---|---|
-| 6 | Last line: `generated: customers=1200 products=40 orders_raw=13084 tickets=164` |
-| 9 | Last line: `ALL CHECKPOINTS PASSED` |
-| 12 to 14 | Every `CHECK PASSED` line prints; each script ends without an error |
+| Data generation | `generated: customers=1200 products=40 orders_raw=13084 tickets=164` |
+| Part A | `ALL CHECKPOINTS PASSED` |
+| Part B | Customer segmentation and lapse prediction outputs are generated; model is saved. |
+| Part C | All applicable `CHECK PASSED` validation messages appear. |
+| Part D | Agent execution and validation complete without errors; expected outputs are generated. |
 
-After step 14 every required path exists: `data/clean/customers.csv`, `data/clean/products.csv`, `data/clean/orders.csv`, `data/instamart.db`, `sql/queries.sql`, `outputs/customer_segments.csv`, `outputs/lapse_model.joblib`, `outputs/retention_list.csv`, `outputs/triage_results.csv`, `outputs/triage_budget_demo.csv`, `outputs/agent_runs.jsonl`, `outputs/refund_ledger.jsonl` and the folder `state/`.
+### Expected Output Files
 
-Notes: run the commands from the repository root (the scripts use relative paths and `python -m` so that `mock_llm.py` can be imported). `requirements.txt` pins the library versions used; a saved model (`.joblib`) must be loaded with the same scikit-learn version that saved it.
+After successfully running the scripts, verify the following generated files and folders:
 
+```text
+data/clean/customers.csv
+data/clean/products.csv
+data/clean/orders.csv
+data/instamart.db
+sql/queries.sql
+outputs/customer_segments.csv
+outputs/lapse_model.joblib
+outputs/retention_list.csv
+outputs/triage_results.csv
+outputs/triage_budget_demo.csv
+outputs/agent_runs.jsonl
+outputs/refund_ledger.jsonl
+state/
+```
+
+The dashboard demonstration PDF is available separately in the repository:
+
+```text
+reports/Instamart_Dashboard_Demo.pdf
+```
+
+### Important Notes
+
+- Run all commands from the repository root because the scripts use relative paths.
+- The `requirements.txt` file specifies the project dependencies.
+- Load the saved `.joblib` model using a compatible scikit-learn version, preferably the version used during model training.
+- The FastAPI and Streamlit deployment workflow is a separate step from running the four core project modules.
 ## Part A - Data Foundation: Clean, Store, Query
 
 **Setup.** The repository is on branch `main`. A virtual environment holds the libraries; `requirements.txt` pins them. `.gitignore` lists `.env`, `.venv/`, `venv/` and `__pycache__/`. The two supplied files are committed unmodified and `python generate_data.py` regenerates all raw data with a fixed seed.
@@ -380,7 +516,7 @@ TF (term frequency) measures how often a word occurs inside one chunk, so a chun
 
 ### Chunk overlap comparison
 
-The grouped bar chart compares the retrieval and answer-grounding performance of the two chunking configurations[Chunk Overlap Comparison](outputs/charts/chunk_overlap_comparison.png)
+The grouped bar chart compares the retrieval and answer-grounding performance of the two chunking configurations ![Chunk Overlap Comparison](outputs/charts/chunk_overlap_comparison.png)
 
 The 10-word overlap configuration achieved 100% expected-fact accuracy (12/12), compared with 83.33% (10/12) without overlap. Both configurations achieved 100% expected-document retrieval and fallback correctness.
 
@@ -408,7 +544,7 @@ With zero overlap two questions break. "What delivery time makes a completed ord
 
 ### Agent scenario performance
 
-The chart compares the number of model calls required for each agent scenario and displays the resulting status[Agent Scenario Performance](outputs/charts/agent_scenario_performance.png)
+The chart compares the number of model calls required for each agent scenario and displays the resulting status ![Agent Scenario Performance](outputs/charts/agent_scenario_performance.png)
 
 The scenarios demonstrate successful refunds, human escalation, refund denial, order-not-found handling and a maximum-iteration fallback. Scenario S7 demonstrates that the agent stops safely when it reaches its iteration limit.
 
@@ -469,19 +605,58 @@ The following charts evaluate policy retrieval quality, answer grounding, agent 
 
 All Part D charts are saved in `outputs/charts/`.
 
+### Model Deployment – FastAPI and Streamlit
+
+The selected Random Forest pipeline from Part B is integrated into a deployment workflow using FastAPI and Streamlit.
+
+**Deployment components:**
+
+- **Saved model:** `outputs/lapse_model.joblib`
+- **API:** FastAPI exposes endpoints for health checks and customer lapse predictions.
+- **Dashboard:** Streamlit provides an interactive interface for entering customer information and viewing predictions.
+- **Input validation:** Pydantic validates incoming customer data before prediction.
+- **Prediction output:** The application displays the predicted customer status (Lapsed / Not Lapsed) and lapse probability.
+
+**API endpoints:**
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | `/` | API welcome response |
+| GET | `/health` | Check API health |
+| GET | `/docs` | Interactive Swagger documentation |
+| POST | `/predict` | Generate a customer lapse prediction |
+
+**Integration testing:**
+
+- API health check returned HTTP 200.
+- Valid prediction requests returned HTTP 200.
+- Invalid input returned HTTP 422.
+- API predictions matched direct model predictions, allowing for probability rounding.
+
+**Deployment note:** The application was tested using Google Colab. The Colab environment provides temporary access and is not permanent public hosting.
+
+### Dashboard Demonstration
+
+The Streamlit dashboard provides an interactive interface for predicting customer lapse using the trained Random Forest pipeline. It accepts customer details, generates a lapse prediction, and displays the predicted class and lapse probability.
+
+The following PDF demonstrates the dashboard using three sample customer profiles, including both Lapsed and Not Lapsed prediction outcomes.
+
+**[View / Download Instamart Dashboard Demo (PDF)](reports/Instamart_Dashboard_Demo.pdf)**
+
 ## Limitations and Next Steps
 
 **Limitations**
 
 - **Retention-list temporal leakage:** The lapse prediction model uses features calculated before the 2025-09-01 cutoff. However, the illustrative Premium retention list uses the `is_premium` flag from the RFM segmentation snapshot dated 2025-10-01. Because this snapshot includes activity from the September lapse-label period, the Premium selection is not leakage-free. The top-10 retention result should be treated as an illustrative retrospective analysis, not as evidence of future campaign effectiveness.
-- **The data and the language model are simulated.** The data is synthetic with planted defects, and `mock_llm.py` is scripted: the Part C accuracies and the Part D agent path show that the pipeline, guardrails and loop work, not that a real model would reason correctly.
-- **Small test set.** The lapse test set contains 232 customers (89 lapsed), so the difference between the two models is small and should not be treated as conclusive.
+- **Synthetic data and simulated language model:** The dataset is synthetic and contains intentionally planted defects. The mock_llm.py module uses scripted responses. Therefore, Part C accuracy results and Part D agent execution demonstrate pipeline functionality, guardrails and workflow control rather than the reasoning ability of a real language model.
+- **Small test set.** The lapse prediction test set contains 232 customers, including 89 lapsed customers. Model performance differences should be interpreted cautiously and require validation on larger, independent datasets.
 - **Over-sampling affects the precision-recall trade-off.** It improved recall in the Logistic Regression experiment but increased false positives. Its predicted probabilities require calibration before being used as real-world risk estimates.
-- **Median imputation** of ages and delivery times reduces variance and is simple to audit, but a model-based imputation might be more accurate.
+- **Median imputation** Median imputation for age and delivery-time features is simple and auditable but may not capture complex relationships in the data.
 - **Retrieval is word-based.** TF-IDF misses paraphrases and word forms, and word-count chunking can cut a sentence in two (visible in the zero-overlap run); answers can begin mid-sentence.
-- **Regular-expression redaction** only finds the formats it was written for; names, addresses, and phone numbers with a prefix or spaces would pass through.
+- **PII redaction limitations:** Regular-expression-based redaction only detects predefined patterns. Names, addresses and phone numbers in unexpected formats may not be detected.
 - **Crash recovery and idempotency:** The agent saves checkpoints after tool observations. However, a crash between executing a side-effecting tool and saving its checkpoint can cause that tool to execute again after resume. Refund operations therefore require idempotency protection to prevent duplicate financial actions.
-- **Counts depend on prompt wording and library versions.** The budget-demo count (65) and the token totals depend on the exact prompts; estimator results carry small tolerances across scikit-learn versions.
+- **Version and prompt sensitivity:** Budget-demo counts and token totals depend on exact prompt wording and implementation details. Results may vary slightly across library versions.
+- **Deployment limitations:** The FastAPI and Streamlit applications were tested in Google Colab. The current deployment is a functional demonstration, not permanent public hosting or a production deployment.
 
 **Next steps**
 
@@ -490,5 +665,8 @@ All Part D charts are saved in `outputs/charts/`.
 - Evaluate the historical Premium retention strategy on a later, unseen time period.
 - Compare additional classification models and monitor precision-recall trade-offs.
 - Replace TF-IDF with stemming or embedding-based retrieval and chunk on sentence boundaries.
-- Make every tool idempotent (for example, refuse a second refund for the same order) and add automated unit tests for the cleaning, routing and agent rules.
-- Try a real hosted model behind the same interface, keeping any key in a `.env` file that is listed in `.gitignore`.
+- Implement idempotency protection for refund operations to prevent duplicate transactions.
+- Add automated unit and integration tests for data cleaning, ticket routing, API validation and agent workflows.
+- Integrate a real hosted language model behind the existing interface while keeping API keys in environment variables and excluding .env from Git.
+- Deploy the FastAPI service and Streamlit dashboard to a persistent hosting environment.
+- Add API authentication, input security, error logging and prediction monitoring before production use.
