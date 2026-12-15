@@ -27,6 +27,28 @@ How the Parts connect: Part B reads Part A's clean orders and customers. Part C 
 - [Dashboard Demonstration](#dashboard-demonstration)
 - [Limitations and Next Steps](#limitations-and-next-steps)
 
+### Generated Charts
+
+| Project Area | Chart File |
+|---|---|
+| Part B | `customer_count_by_segment.png` |
+| Part B | `average_monetary_by_segment.png` |
+| Part B | `model_performance_comparison.png` |
+| Part B | `random_forest_confusion_matrix.png` |
+| Part B | `random_forest_feature_importance.png` |
+| Part B | `threshold_performance.png` |
+| Part B | `confusion_matrix_comparison.png` |
+| Part B | `roc_curve.png` |
+| Part B | `precision_recall_curve.png` |
+| Part B | `permutation_importance.png` |
+| Part C | `ticket_category_distribution.png` |
+| Part C | `ticket_priority_distribution.png` |
+| Part C | `ticket_routing_distribution.png` |
+| Part D | `RAG_evaluation_performance.png` |
+| Part D | `chunk_overlap_comparison.png` |
+| Agent Evaluation | `agent_scenario_performance.png` |
+| Agent Evaluation | `agent_token_consumption.png` |
+
 ## System Architecture
 
 The following flowchart illustrates the four components of the Instamart Customer Intelligence and Support Copilot and the separate model deployment workflow.
@@ -86,7 +108,7 @@ graph LR
 | `reports/Instamart_Dashboard_Demo.pdf` | PDF demonstration of three customer predictions |
 | `app.py' | Streamlit customer lapse prediction dashboard |
 
-Rules followed throughout: only the Python standard library, pandas, numpy, scikit-learn, joblib, fastapi, uvicorn, streamlit, requests and pydantic are used; every random step uses seed 42; no chart is committed; no image is included.
+Rules followed throughout: only the Python standard library, pandas, numpy, scikit-learn, joblib, fastapi, uvicorn, streamlit, requests and pydantic are used; every random step uses seed 42; Selected generated analysis and evaluation charts are committed under `outputs/charts/`; no unrelated images are included.
 
 ## Reproduction Instructions
 
@@ -398,6 +420,77 @@ The selected model is saved with `joblib.dump` to `outputs/lapse_model.joblib`; 
 
 No encoder, scaler or resampler saw test rows: the split came first, the scaler and encoder were fitted on training rows only inside the pipeline, and over-sampling duplicated training rows only. No data dated 2025-09-01 or later entered the features (asserted in code); the September window was used only to build the label. The segment labels from the clustering were not used as features.
 
+### Extended Model Evaluation — Threshold Analysis and Feature Interpretation
+
+The selected Random Forest pipeline was further evaluated using out-of-fold (OOF) predictions, threshold analysis, test-set comparison, ROC and Precision-Recall curves, and feature-importance techniques. The original saved model was loaded and evaluated without retraining or overwriting it.
+
+**1. Threshold analysis using out-of-fold predictions**
+
+Five-fold StratifiedKFold cross-validation was used to generate out-of-fold probabilities on the training set. Multiple classification thresholds were compared to understand the trade-off between precision and recall.
+
+| Threshold | Precision | Recall | F1-score | Accuracy |
+|---:|---:|---:|---:|---:|
+| 0.30 | 0.582 | 0.921 | 0.713 | 0.716 |
+| 0.35 | 0.588 | 0.904 | 0.713 | 0.721 |
+| 0.40 | 0.597 | 0.867 | 0.707 | 0.725 |
+| 0.50 | 0.642 | 0.715 | 0.676 | 0.738 |
+| 0.55 | 0.646 | 0.650 | 0.648 | 0.729 |
+
+A provisional threshold of **0.35** was selected to prioritise identifying potentially lapsed customers. The final choice should be validated against business costs before operational use.
+
+**2. Test-set threshold comparison**
+
+The selected threshold was evaluated on the original, unchanged test set.
+
+| Metric | Default threshold (0.50) | Provisional threshold (0.35) |
+|---|---:|---:|
+| Precision | 0.645 | 0.558 |
+| Recall | 0.674 | 0.921 |
+| F1-score | 0.659 | 0.695 |
+| Accuracy | 0.733 | 0.690 |
+
+At threshold 0.35, the model identified 82 of the 89 actual lapsed customers, compared with 60 at threshold 0.50.
+
+The confusion matrices, using the layout [[TN, FP], [FN, TP]], were:
+
+- Threshold 0.50: `[[110, 33], [29, 60]]`
+- Threshold 0.35: `[[78, 65], [7, 82]]`
+
+The lower threshold reduced false negatives from 29 to 7, while increasing false positives from 33 to 65. This demonstrates the trade-off between identifying more at-risk customers and contacting more customers who have not lapsed.
+
+**3. Classification performance curves**
+
+- ROC-AUC: **0.797**
+- Average Precision: **0.651**
+- Positive-class prevalence in the test set: **38.4%**
+
+These metrics provide complementary views of model discrimination and precision-recall performance.
+
+**4. Feature interpretation**
+
+Random Forest impurity-based feature importance identified frequency and monetary value as the two largest contributors to the model's splits.
+
+| Feature | Impurity-based importance |
+|---|---:|
+| Frequency | 0.3660 |
+| Monetary | 0.2286 |
+| Recency | 0.0896 |
+| Cancellation rate | 0.0840 |
+| Average delivery time | 0.0517 |
+| Average discount percentage | 0.0509 |
+
+Permutation importance was also evaluated on the test set using F1-score and 10 repeats. Monetary value and frequency had the largest positive mean importance values (0.2002 and 0.1578, respectively).
+
+Impurity-based importance and permutation importance measure different aspects of feature contribution. Neither establishes causality, and correlated features can affect their interpretation.
+
+**5. Evaluation limitations**
+
+- The evaluation uses a small test set of 232 customers.
+- The dataset is synthetic and does not establish real-world model performance.
+- Threshold 0.35 is provisional and should be selected using business costs and further validation.
+- Feature importance indicates model reliance, not causal relationships.
+- The saved Random Forest pipeline was loaded for evaluation; the original model was not retrained or overwritten.
+
 **Part B visualizations**
 
 Five Matplotlib visualizations are generated to make the customer segmentation and lapse-model results easier to interpret.
@@ -409,6 +502,16 @@ Five Matplotlib visualizations are generated to make the customer segmentation a
 |Confusion matrix| random_forest_confusion_matrix.png|True negatives, false positives, false negatives and true positives for the selected model|
 |Model performance comparison| model_performance_comparison.png| Test precision, recall and F1-score for Logistic Regression and Random Forest|
 |Random Forest feature importance| random_forest_feature_importance.png| Features that contributed most to the Random Forest predictions|
+
+### Extended Model Evaluation Charts
+
+| Chart File | Description |
+|---|---|
+| `threshold_performance.png` | Precision, recall, F1-score and accuracy across classification thresholds. |
+| `confusion_matrix_comparison.png` | Compares confusion matrices at thresholds 0.50 and 0.35. |
+| `roc_curve.png` | ROC curve and ROC-AUC score. |
+| `precision_recall_curve.png` | Precision-recall curve and Average Precision score. |
+| `permutation_importance.png` | Feature importance measured by the change in test-set F1-score after shuffling each feature. |
 
 The charts are saved in: outputs/charts/
 
@@ -473,137 +576,272 @@ Few-shot raised accuracy from 85.7% (126 of 147) to 100%, but it cost 22,972 tok
 
 **Which outputs were rule-validated and which went to humans.** 147 of the 156 model replies passed automatic rules (135 strict JSON, 12 by the single-category-word rule). 17 tickets went to human review in the final run: 9 invalid model outputs, 4 empty tickets and 4 over-long tickets; in the budget demo a further 65 tickets were stopped by the budget. The few-shot prompt costs 156.3 tokens per classified ticket against 70.3 for zero-shot.
 
-### Part C visualizations
+### Part C Visualizations
 
-The following charts summarize the distribution and routing of support tickets processed by the triage system.
-
-| Chart | What it communicates |
+| Chart File | Description |
 |---|---|
-| Ticket category distribution | Distribution of support tickets across billing, delivery, technical and fraud categories. |
-| Ticket priority distribution | Distribution of tickets across priority levels, highlighting the urgency of customer issues. |
-| Ticket routing distribution | Distribution of tickets across their assigned routing destinations, showing how the triage system directs support requests. |
+| `ticket_category_distribution.png` | Shows the distribution of support tickets across Billing, Delivery, Technical and Fraud categories. |
+| `ticket_priority_distribution.png` | Shows the distribution of support tickets by priority level. |
+| `ticket_routing_distribution.png` | Shows how support tickets are distributed across assigned routing destinations. |
 
-All three charts are saved in `outputs/charts/`.
+All charts are saved under `outputs/charts/`.
 
-## Part D - Policy RAG Assistant and Refund Agent
+# Part D — Policy RAG Assistant & Refund Agent
 
-`src/part_D_policy_rag_assistant_and_refund_agent.py` builds retrieval over the five policies in `data/policies/` and a refund agent that uses the SQLite database at `data/instamart.db`.
+## Overview
 
-The system combines TF-IDF retrieval, grounded policy responses, tool calling, refund calculations, human escalation and checkpoint-based crash recovery.
+Part D implements a policy-based Retrieval-Augmented Generation (RAG) assistant and a tool-using refund agent for the Instamart Customer Intelligence and Support Copilot project.
 
-**Chunking.** Each document is split into chunks of 40 words with an overlap of 10 (a new chunk starts 30 words later; the file name is stored with every chunk): 15 chunks in total.
+The RAG assistant retrieves relevant information from company policy documents and generates policy-based responses. The refund agent uses a sequence of tools to look up orders, retrieve policy information, calculate refund eligibility, issue eligible refunds or escalate cases.
 
-| Document | Words | Chunks |
-|---|---|---|
-| refund_policy.txt | 119 | 4 |
-| delivery_policy.txt | 100 | 3 |
-| escalation_policy.txt | 78 | 3 |
-| payment_policy.txt | 86 | 3 |
-| privacy_policy.txt | 68 | 2 |
+The implementation also includes evaluation, execution limits, checkpointing and recovery mechanisms.
 
-**Retrieval.** `TfidfVectorizer()` is fitted on the 15 chunk texts (vocabulary of 200 words); a query is transformed with the same fitted vectorizer and chunks are ranked by cosine similarity. `retrieve(query, k=3)` returns dictionaries with `source`, `score` and `text`. For `refund policy late delivery` the top three chunks all come from `refund_policy.txt` (scores 0.2719, 0.2514, 0.2454).
+## Key Features
 
-TF (term frequency) measures how often a word occurs inside one chunk, so a chunk that repeats a word is treated as more about it. IDF (inverse document frequency) measures how rare a word is across all chunks, so distinctive words such as "refund" count for more than words that appear everywhere. **Limitation:** TF-IDF matches exact words only, so paraphrases and different word forms are missed; the query "how do I escalate a complaint to a manager" ranked the refund policy first because "escalate" is not in the vocabulary (the policy says "escalation"), and "money back because my groceries arrived slowly" retrieved the escalation policy through the single shared word "back".
+### 1. Policy RAG Assistant
 
-**Answer.** `answer(question)` retrieves three chunks and sends two messages to `mock_llm.chat`: a system message containing `POLICY ASSISTANT` (answer only from the context, otherwise say the information could not be found) and a user message of the form `CONTEXT:`, the three chunks each preceded by `[<source file name>]` on its own line, `QUESTION:` and the question. It returns the model's text and the sources used.
+- Loads policy documents from `data/policies/`.
+- Splits documents into overlapping text chunks.
+- Uses TF-IDF vectorization to represent policy text.
+- Uses cosine similarity to retrieve relevant policy chunks.
+- Generates answers using the project's mock LLM module.
+- Returns source-document information with answers.
+- Uses a fallback response when the requested information cannot be found in the policies.
 
-### Evaluation of retrieval and grounding (`data/raw/policy_eval.csv`, 14 questions)
+**Retrieval configuration**
 
-| Overlap | Chunks | Answerable: expected document in top 3 | Answerable: expected fact in answer | Unanswerable: fallback "I could not find" |
-|---|---|---|---|---|
-| 10 | 15 | 12/12 | 12/12 | 2/2 |
-| 0 | 13 | 12/12 | 10/12 | 2/2 |
+| Parameter | Value |
+|---|---:|
+| Chunk size | 40 words |
+| Chunk overlap | 10 words |
+| Chunk step | 30 words |
+| Policy documents | 5 |
+| Generated chunks | 15 |
+| TF-IDF vocabulary | 200 features |
 
-### Chunk overlap comparison
+The retrieval implementation uses lexical TF-IDF similarity rather than semantic embeddings. Similarity scores are ranking scores, not confidence probabilities.
 
-The grouped bar chart compares the retrieval and answer-grounding performance of the two chunking configurations ![Chunk Overlap Comparison](outputs/charts/chunk_overlap_comparison.png)
+### 2. RAG Evaluation
 
-The 10-word overlap configuration achieved 100% expected-fact accuracy (12/12), compared with 83.33% (10/12) without overlap. Both configurations achieved 100% expected-document retrieval and fallback correctness.
+The assistant was evaluated using 14 questions from `data/raw/policy_eval.csv`.
 
-The two failures without overlap occurred because important policy sentences were split across adjacent chunks. The 10-word overlap preserved the required sentence context and improved answer grounding.
+| Evaluation metric | Result |
+|---|---:|
+| Answerable questions | 12 |
+| Correct expected document in top 3 | 12/12 (100%) |
+| Expected fact present in answer | 12/12 (100%) |
+| Unanswerable questions | 2 |
+| Correct fallback responses | 2/2 (100%) |
 
-The 10-word overlap configuration was therefore retained for the final RAG evaluation.
+These results represent performance on the project's evaluation dataset, not general-purpose accuracy.
 
-With zero overlap two questions break. "What delivery time makes a completed order eligible for a full refund?" (expected fact `more than 45 minutes`) returns only "receives a full refund of the order amount." because the sentence "If a completed order is delivered in more than 45 minutes, the customer receives a full refund of the order amount." starts in chunk 0 and ends in chunk 1 of `refund_policy.txt`, so no chunk holds it whole. "How soon is money returned when a payment fails but is deducted?" (expected fact `48 hours`) fails for the same reason: the sentence is cut after "returned automatically" and "within 48 hours" falls into the next chunk. The 10-word overlap keeps such sentences whole.
+**Chunk overlap experiment**
 
-### Tools
+The impact of overlapping chunks was evaluated by comparing a 10-word overlap configuration against no overlap.
 
-| Tool | Behaviour |
+| Metric | 10-word overlap | No overlap |
+|---|---:|---:|
+| Expected document retrieved in top 3 | 12/12 | 12/12 |
+| Expected fact in answer | 12/12 | 10/12 |
+| Correct fallback response | 2/2 | 2/2 |
+
+The experiment showed that overlapping chunks helped preserve relevant sentences that otherwise crossed chunk boundaries. Fact-answer performance improved from 10/12 to 12/12 on this evaluation set.
+
+### 3. Tool-Using Refund Agent
+
+The refund agent uses five tools:
+
+1. `get_order` — retrieves order details.
+2. `search_policy` — retrieves relevant refund policy information.
+3. `calculate_refund` — calculates refund eligibility and amount.
+4. `issue_refund` — validates and records an eligible refund.
+5. `escalate_to_human` — records a case for human escalation.
+
+**Refund eligibility rules**
+
+| Condition | Decision |
 |---|---|
-| `get_order(order_id)` | Reads `data/instamart.db`; returns `order_id`, `status`, `order_amount`, `delivery_minutes`, or `{"error": "order not found"}` (parameterised SQL) |
-| `search_policy(query)` | Returns the `retrieve` output under the key `results` |
-| `calculate_refund(order_amount, delivery_minutes)` | More than 45 minutes: 100% of `order_amount`; 45 minutes or less, or no delivery time: 0 |
-| `issue_refund(order_id, refund_inr)` | Appends one JSON line (timestamp, tool name) to `outputs/refund_ledger.jsonl`; refuses amounts above INR 1000 as a safety guard |
-| `escalate_to_human(order_id, refund_inr)` | Appends one JSON line to the ledger |
+| Order is completed and delivery takes more than 45 minutes | Eligible for full refund |
+| Delivery time is exactly 45 minutes or less | Not eligible |
+| Delivery time is missing | Not eligible |
+| Order is not completed | Not eligible |
+| Refund amount is ₹1,000 or less | Eligible for automatic issuance |
+| Refund amount exceeds ₹1,000 | Escalation to human |
 
-`TOOLS_SPEC` lists the five tools with a one-sentence description and a JSON-style parameter specification, and `TOOL_MAP` maps each tool name to its Python function; the agent looks the model's requested name up in `TOOL_MAP` and calls the function with the `arguments` dictionary.
+The refund issuance tool independently retrieves the order, checks its status, recalculates the expected amount and enforces the ₹1,000 threshold before recording a refund.
 
-### ReAct agent: the seven scenarios
+### 4. Agent Scenario Evaluation
 
-`run_agent(user_message, scenario_id, max_iterations=6, token_limit=6000, time_limit_seconds=10)` starts with a system message containing `AGENT`, calls the model, executes requested tools (assistant message with `tool_calls`, then a `tool` message with a JSON string) and loops until a final answer. Each run is appended as one JSON line to `outputs/agent_runs.jsonl` with every step's tool, arguments and observation.
+Seven scenarios from `data/raw/agent_scenarios.csv` were executed and compared against their expected outcomes.
 
-### Agent scenario performance
+| Scenario | Expected outcome | Actual outcome | Refund amount |
+|---|---|---|---:|
+| S1 | REFUND | REFUND | ₹128.25 |
+| S2 | REFUND | REFUND | ₹135.00 |
+| S3 | ESCALATE | ESCALATE | ₹1,999.00 |
+| S4 | DENIED | DENIED | ₹0 |
+| S5 | DENIED | DENIED | ₹0 |
+| S6 | NOT_FOUND | NOT_FOUND | ₹0 |
+| S7 | FALLBACK | FALLBACK_MAX_ITERATIONS | ₹0 |
 
-The chart compares the number of model calls required for each agent scenario and displays the resulting status ![Agent Scenario Performance](outputs/charts/agent_scenario_performance.png)
+**Scenario results**
 
-The scenarios demonstrate successful refunds, human escalation, refund denial, order-not-found handling and a maximum-iteration fallback. Scenario S7 demonstrates that the agent stops safely when it reaches its iteration limit.
+- 7 out of 7 scenarios matched their expected outcomes.
+- 2 eligible refunds were automatically recorded.
+- 1 high-value refund was escalated.
+- 2 requests were denied.
+- 1 missing order was identified.
+- 1 loop scenario reached the maximum-iteration limit.
 
-| Scenario | Status | Refund (INR) | Model calls | Tokens used |
-|---|---|---|---|---|
-| S1 | REFUND | 128.25 | 5 | 1,152 |
-| S2 | REFUND | 135.00 | 5 | 1,152 |
-| S3 | ESCALATE | 1,999.00 | 5 | 1,134 |
-| S4 | DENIED | 0.00 | 4 | 805 |
-| S5 | DENIED | 0.00 | 3 | 487 |
-| S6 | NOT_FOUND | 0.00 | 2 | 172 |
-| S7 | FALLBACK_MAX_ITERATIONS | 0.00 | 6 | 3,300 |
+The two automatically issued refunds totalled ₹263.25. The ₹1,999.00 escalation was recorded separately and was not automatically refunded.
 
-Every refund amount equals `expected_refund_inr` within 0.01, and S1 takes 5 model calls. The ledger `outputs/refund_ledger.jsonl` holds exactly the three refund actions: `issue_refund` for ORD-100048 (128.25), `issue_refund` for ORD-100067 (135.00) and `escalate_to_human` for ORD-100145 (1,999.00).
+### 5. Checkpointing and Recovery
 
-### Stop-safely demonstrations
+The agent includes checkpointing to preserve execution progress and support recovery after simulated interruptions.
 
-| Demonstration | Status | Model calls | Tokens |
-|---|---|---|---|
-| S7 under the default `token_limit=6000` | `FALLBACK_MAX_ITERATIONS` | 6 | 3,300 |
-| S1 with `token_limit=200` | `FALLBACK_TOKEN_LIMIT` | 2 | 202 |
-| S1 with `time_limit_seconds=0` | `FALLBACK_TIMEOUT` | 0 | 0 |
+Key implementation components:
 
-The token limit is checked after each model call and before the requested tool runs (the tool just requested is not executed); the time limit is checked at the top of each iteration with `time.monotonic()`. Every fallback returns the steps completed so far and a handoff summary in `final_answer`, for example: "FALLBACK_TOKEN_LIMIT: used 202 tokens, above the limit of 200; the tool just requested (search_policy) was not executed. Steps completed: get_order. A human should take over this request (order ORD-100048)."
+- `save_checkpoint()` — saves the agent's current execution state.
+- `checkpoint_path()` — identifies the checkpoint file.
+- `_execute_call()` — executes tools and records their observations.
+- `run_agent()` — starts agent execution.
+- `resume_agent()` — restores execution from a saved checkpoint.
+- `handoff_summary()` — prepares a summary for human handoff.
 
-### Crash and resume (scenario S1)
+Checkpoint data includes the run ID, scenario ID, conversation messages, token usage, model-call count, executed tools, execution steps, status and final answer.
 
-After every tool observation the run writes `state/<run_id>.json` (run id, scenario id, full message list, `tokens_used`, step number, tools executed, and the loop settings). The demo raises a simulated crash right after the second tool execution (after its checkpoint is saved) and then calls `resume_agent("demo_resume_S1")`.
+Checkpoint files are written using a temporary file followed by `os.replace()` to support an atomic file replacement.
 
-| Part of the run | Tools executed, in order |
+**Recovery validation**
+
+Simulated crashes were triggered after each of the four tools in a successful refund workflow.
+
+| Test | Result |
 |---|---|
-| Before the crash | `get_order`, `search_policy` |
-| After the resume | `calculate_refund`, `issue_refund` |
-| **Across both parts** | `get_order`, `search_policy`, `calculate_refund`, `issue_refund` (four executions, none repeated) |
+| Crash after tool 1 | Passed |
+| Crash after tool 2 | Passed |
+| Crash after tool 3 | Passed |
+| Crash after tool 4 | Passed |
+| Resume completed checkpoints repeatedly | No duplicate ledger entries observed |
 
-The final status is `REFUND` with 128.25, using 5 model calls and 1,147 tokens, identical to the uninterrupted run, and the ledger holds a single line for the refund. A crash after tool 1, 2, 3 or 4 always resumes to the same result, and resuming a finished run returns the saved result without running anything again. `state/` holds `run_S1.json` to `run_S7.json` and `demo_resume_S1.json`.
+The tests verified that recorded tool observations were not re-executed during the tested recovery workflows.
 
-### ReAct versus plan-and-execute
+**Recovery limitation:** These tests do not establish exactly-once execution across the boundary between a side effect and checkpoint persistence. For example, a crash after a refund ledger write but before its tool observation is checkpointed could potentially cause duplicate execution on retry. Production deployment would require stronger idempotency controls.
 
-My ReAct agent asks the model before every action. It needed 5 model calls for S1 (1,147 tokens), 3 for S5 (487) and 2 for S6 (172). Cost grows faster than calls because every call resends the history: S1's calls cost 89, 113, 302, 317 and 326 tokens, as the policy passages are resent three times. A plan-and-execute design asks for the whole step list once and runs the tools in code, so S1 would need about 1 to 2 calls and roughly 130 to 450 tokens (estimated, not built).
+### 6. Agent Execution Limits and Safety
 
-The price is flexibility. ReAct sees every observation: for S6, "order not found" ended the run after 2 calls, and for S5 the cancelled status led straight to DENIED with no refund calculated. A planner replans only on an error, so NOT_FOUND would trigger a replan (about 2 calls, like ReAct), but a cancelled order is a valid result, not an error, so a fixed plan would go on to calculate and issue unless extra checks stopped it.
+Execution limits were tested to prevent uncontrolled agent loops and excessive resource consumption.
 
-I would choose ReAct here. The next action depends on data (status, delivery minutes, amounts above INR 1,000 go to a human), and a wrong step can pay money. Checking each observation before acting is safer, and with at most five tools and hard limits (6 iterations, 6,000 tokens, 10 seconds) the extra calls cost little. At scale I would plan the fixed lookups once and keep ReAct for the decision.
-
-No real network call and no API key is used anywhere in this Part.
-
-### Part D visualizations
-
-The following charts evaluate policy retrieval quality, answer grounding, agent scenario performance and token consumption.
-
-| Chart | What it communicates |
+| Test | Observed result |
 |---|---|
-| RAG evaluation performance | Summarizes policy retrieval and answer-grounding evaluation results, including expected document retrieval, expected facts in answers and fallback correctness. |
-| Chunk overlap comparison | Compares 0-word overlap and 10-word overlap configurations using correct document retrieval, expected fact in answer and fallback correctness. |
-| Agent scenario performance | Compares agent performance across seven scenarios, showing the number of LLM calls and the resulting scenario status, including refunds, denials, escalation and fallback handling. |
-| Agent token consumption (Expected vs Actual) | Compares expected token usage with actual token consumption across the seven agent scenarios to identify differences between the token budget and actual usage. |
+| Maximum iterations | FALLBACK_MAX_ITERATIONS |
+| Token limit of 200 | FALLBACK_TOKEN_LIMIT |
+| Immediate timeout of 0 seconds | FALLBACK_TIMEOUT |
+| Mid-run timeout | FALLBACK_TIMEOUT |
 
-All Part D charts are saved in `outputs/charts/`.
+Additional observations:
+
+- The token-limit test stopped after the `get_order` tool and did not issue a refund.
+- The immediate-timeout test stopped before making an LLM call or executing a tool.
+- The mid-run timeout test stopped after the first tool.
+- The loop scenario stopped after six LLM calls.
+- Handoff summaries were included in the tested fallback responses.
+
+These tests demonstrate the configured execution controls under the tested conditions.
+
+## Visual Evaluation Results
+
+The following charts are generated by the project and saved in `outputs/charts/`.
+
+### RAG Evaluation Performance
+
+![RAG Evaluation Performance](outputs/charts/RAG_evaluation_performance.png)
+
+Shows the document retrieval, expected-fact and fallback evaluation results.
+
+### Agent Scenario Performance
+
+![Agent Scenario Performance](outputs/charts/agent_scenario_performance.png)
+
+Compares the number of LLM calls across the seven refund-agent scenarios and their outcomes.
+
+### Agent Token Consumption
+
+![Agent Token Consumption](outputs/charts/agent_token_consumption.png)
+
+Shows token consumption across the seven scenarios.
+
+| Metric | Value |
+|---|---:|
+| Total tokens | 8,202 |
+| Average tokens per scenario | 1,171.71 |
+| Highest consumption | S7 — 3,300 tokens |
+| Lowest consumption | S6 — 172 tokens |
+
+### Chunk Overlap Comparison
+
+![Chunk Overlap Comparison](outputs/charts/chunk_overlap_comparison.png)
+
+Compares the RAG evaluation results with 10-word overlap and without overlap.
+
+## Technology Stack
+
+- Python
+- Pandas
+- Scikit-learn
+- TF-IDF Vectorizer
+- Cosine Similarity
+- SQLite
+- JSON and JSONL
+- Matplotlib
+- Mock LLM module
+- File-based checkpointing
+
+## Project Structure
+
+```text
+Instamart_Customer_Intelligence_and_Support_Copilot/
+│
+├── data/
+│   ├── policies/
+│   ├── raw/
+│   │   ├── policy_eval.csv
+│   │   └── agent_scenarios.csv
+│   ├── clean/
+│   └── instamart.db
+│
+├── src/
+│   └── part_D_policy_rag_assistant_and_refund_agent.py
+│
+├── outputs/
+│   ├── charts/
+│   │   ├── RAG_evaluation_performance.png
+│   │   ├── agent_scenario_performance.png
+│   │   ├── agent_token_consumption.png
+│   │   └── chunk_overlap_comparison.png
+│   └── refund_ledger.jsonl
+│
+├── state/
+└── mock_llm.py
+```
+
+## Limitations and Future Improvements
+
+- Replace lexical TF-IDF retrieval with semantic embeddings and evaluate whether they improve paraphrase retrieval.
+- Expand the policy evaluation dataset with more diverse customer questions.
+- Improve retrieval for synonyms and natural-language paraphrases.
+- Integrate a real LLM API instead of the current mock LLM module.
+- Add persistent, idempotent transaction handling for refund operations.
+- Integrate actual payment gateway and human-support systems.
+- Add authentication, authorization, monitoring and audit controls before production deployment.
+
+**Implementation note:** The current project uses a mock LLM and local database/file-based refund ledger. Refund issuance and escalation are simulated project workflows; they do not represent live payment gateway transactions or real-time human notifications.
+
+## Part D Conclusion
+
+Part D demonstrates a policy-based RAG workflow and a tool-using refund agent with evaluation, decision-making, execution limits and checkpoint recovery.
+
+The evaluation highlighted the importance of chunk overlap for preserving policy facts. The refund-agent tests demonstrated the expected outcomes across seven scenarios, while recovery and execution-limit tests validated the implemented safeguards under the tested conditions.
 
 ### Model Deployment – FastAPI and Streamlit
 
