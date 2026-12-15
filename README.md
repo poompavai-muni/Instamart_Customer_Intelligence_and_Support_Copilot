@@ -101,14 +101,70 @@ graph LR
 | `src/part_B_customer_intelligence_segments_and_lapse_prediction.py` | Part B RFM analysis, customer segmentation and lapse prediction|
 | `src/part_C_support_ticket_triage.py` | Part C guarded support-ticket classification and routing|
 | `src/part_D_policy_rag_assistant_and_refund_agent.py` | Part D policy retrieval, grounded answers and refund agent|
+| `src/instamart_model_evaluation_optimization_and_rag.py` | Performs customer lapse model evaluation and threshold optimization, feature-importance analysis, RAG performance evaluation, chunk-overlap comparison, and visualization generation|
 | `data/raw/`, `data/clean/`, `data/policies/`, `data/instamart.db` | Raw, cleaned and policy data, and the SQLite database |
 | `outputs/charts`, `state/` | Generated analysis and evaluation charts , Agent checkpoints and recovery state |
 | `notebooks/` | Optional companion notebooks with explanations; the scripts above are the reproducible pipeline |
 | `tools/`  |Project tool definitions, if applicable  |
 | `reports/Instamart_Dashboard_Demo.pdf` | PDF demonstration of three customer predictions |
-| `app.py' | Streamlit customer lapse prediction dashboard |
+| `app.py` | Streamlit customer lapse prediction dashboard |
 
 Rules followed throughout: only the Python standard library, pandas, numpy, scikit-learn, joblib, fastapi, uvicorn, streamlit, requests and pydantic are used; every random step uses seed 42; Selected generated analysis and evaluation charts are committed under `outputs/charts/`; no unrelated images are included.
+
+## Project Structure
+
+```text
+Instamart_Customer_Intelligence_and_Support_Copilot/
+│
+├── data/
+│   ├── raw/
+│   ├── clean/
+│   ├── policies/
+│   └── instamart.db
+│
+├── notebooks/
+│   ├── Part_A_Data_Foundation_Clean_Store_Query.ipynb
+│   ├── Part_B_Customer_Intelligence_Segments_and_Lapse_Prediction.ipynb
+│   ├── Part_C_Support_Ticket_Triage.ipynb
+│   ├── Part_D_Policy_RAG_Assistant_and_Refund_Agent.ipynb
+│   ├── Instamart_Model_Evaluation_Optimization_and_RAG.ipynb
+│   └── Instamart_Model_Deployment_Preparation_Cleaned.ipynb
+│
+├── src/
+│   ├── part_A_data_foundation_clean_store_query.py
+│   ├── part_B_customer_intelligence_segments_and_lapse_prediction.py
+│   ├── part_C_support_ticket_triage.py
+│   ├── part_D_policy_rag_assistant_and_refund_agent.py
+│   └── instamart_model_evaluation_optimization_and_rag.py
+│
+├── sql/
+│   └── queries.sql
+│
+├── outputs/
+│   ├── charts/
+│   ├── customer_segments.csv
+│   ├── lapse_model.joblib
+│   ├── retention_list.csv
+│   ├── retention_list_evaluation.csv
+│   ├── triage_results.csv
+│   ├── triage_budget_demo.csv
+│   ├── agent_runs.jsonl
+│   └── refund_ledger.jsonl
+│
+├── state/
+│
+├── reports/
+│   └── Instamart_Dashboard_Demo.pdf
+│
+├── tools/
+│
+├── generate_data.py
+├── mock_llm.py
+├── requirements.txt
+├── .gitignore
+├── app.py
+└── README.md
+```
 
 ## Reproduction Instructions
 
@@ -797,34 +853,6 @@ Compares the RAG evaluation results with 10-word overlap and without overlap.
 - Mock LLM module
 - File-based checkpointing
 
-## Project Structure
-
-```text
-Instamart_Customer_Intelligence_and_Support_Copilot/
-│
-├── data/
-│   ├── policies/
-│   ├── raw/
-│   │   ├── policy_eval.csv
-│   │   └── agent_scenarios.csv
-│   ├── clean/
-│   └── instamart.db
-│
-├── src/
-│   └── part_D_policy_rag_assistant_and_refund_agent.py
-│
-├── outputs/
-│   ├── charts/
-│   │   ├── RAG_evaluation_performance.png
-│   │   ├── agent_scenario_performance.png
-│   │   ├── agent_token_consumption.png
-│   │   └── chunk_overlap_comparison.png
-│   └── refund_ledger.jsonl
-│
-├── state/
-└── mock_llm.py
-```
-
 ## Limitations and Future Improvements
 
 - Replace lexical TF-IDF retrieval with semantic embeddings and evaluate whether they improve paraphrase retrieval.
@@ -899,9 +927,7 @@ The following PDF demonstrates the dashboard using three sample customer profile
 **Next steps**
 
 - Validate lapse prediction across multiple time-based cutoffs.
-- Calibrate predicted probabilities and select a retention-contact threshold using a business cost model.
 - Evaluate the historical Premium retention strategy on a later, unseen time period.
-- Compare additional classification models and monitor precision-recall trade-offs.
 - Replace TF-IDF with stemming or embedding-based retrieval and chunk on sentence boundaries.
 - Implement idempotency protection for refund operations to prevent duplicate transactions.
 - Add automated unit and integration tests for data cleaning, ticket routing, API validation and agent workflows.
